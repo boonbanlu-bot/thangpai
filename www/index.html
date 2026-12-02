@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#1a73e8">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>ทางไป – นำทางประเทศไทย</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+:root{--bg:#fff;--fg:#1f2430;--mut:#6b7280;--pri:#1a73e8;--card:#fff;--shadow:0 2px 12px rgba(0,0,0,.25)}
+body.night{--bg:#171a21;--fg:#eef1f6;--mut:#9aa3b2;--card:#1f232c;--shadow:0 2px 12px rgba(0,0,0,.6)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;font-family:system-ui,"Noto Sans Thai","Sarabun",sans-serif;color:var(--fg);overflow:hidden}
+#map{position:absolute;inset:0}
+.hidden{display:none!important}
+button{font:inherit;cursor:pointer;border:0}
+.card{background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+
+#search{position:absolute;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;max-width:520px;margin:auto;z-index:5}
+#search .bar{display:flex;align-items:center;padding:4px 6px 4px 14px}
+#q{flex:1;border:0;outline:0;background:transparent;color:var(--fg);font-size:17px;padding:10px 4px}
+#results{margin-top:6px;max-height:50vh;overflow:auto}
+#results div{padding:12px 14px;border-top:1px solid rgba(128,128,128,.2);cursor:pointer;font-size:15px}
+#results div small{display:block;color:var(--mut);margin-top:2px}
+#results div:first-child{border-top:0}
+
+#banner{position:absolute;top:0;left:0;right:0;z-index:6;background:#0b6e4f;color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 12px;display:flex;gap:14px;align-items:center;box-shadow:var(--shadow)}
+#bArrow{font-size:54px;line-height:1;width:64px;text-align:center}
+#bDist{font-size:30px;font-weight:700}
+#bText{font-size:17px;opacity:.95}
+
+.fabs{position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;gap:10px}
+.fabs button{width:46px;height:46px;border-radius:50%;background:var(--card);color:var(--fg);box-shadow:var(--shadow);font-size:20px}
+.fabs button.on{background:var(--pri);color:#fff}
+
+#speedBox{position:absolute;left:10px;bottom:150px;z-index:5;display:flex;gap:8px;align-items:flex-end}
+#spd{background:var(--card);box-shadow:var(--shadow);border-radius:14px;padding:6px 12px;text-align:center;min-width:72px}
+#spd b{font-size:32px;display:block;line-height:1.1}
+#spd small{color:var(--mut)}
+#spd.over{background:#d93025;color:#fff}#spd.over small{color:#fff}
+#limit{width:56px;height:56px;border-radius:50%;background:#fff;border:6px solid #d93025;color:#000;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
+
+.panel{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:12px 14px calc(14px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;max-width:640px;margin:auto}
+.chips{display:flex;gap:8px;overflow:auto;margin-bottom:10px}
+.chip{flex:0 0 auto;padding:8px 12px;border-radius:12px;border:2px solid transparent;background:rgba(128,128,128,.15);color:var(--fg)}
+.chip.sel{border-color:var(--pri);background:rgba(26,115,232,.12)}
+.chip b{display:block;font-size:18px}
+.row{display:flex;gap:8px}
+.btn{flex:1;padding:13px;border-radius:12px;background:var(--pri);color:#fff;font-size:16px;font-weight:600}
+.btn.sec{background:rgba(128,128,128,.2);color:var(--fg);flex:0 0 auto}
+.stats{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.stats div{text-align:center}.stats b{font-size:22px;display:block}.stats small{color:var(--mut)}
+.stats .end{background:#d93025;color:#fff;border-radius:12px;padding:12px 16px;font-weight:600}
+
+#toast{position:absolute;left:50%;top:90px;transform:translateX(-50%);z-index:20;background:rgba(0,0,0,.85);color:#fff;padding:10px 16px;border-radius:20px;max-width:90%;text-align:center;font-size:15px}
+#hud{position:absolute;inset:0;z-index:15;background:#000;color:#3dff9a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;transform:scaleX(-1)}
+#hud .a{font-size:30vmin;line-height:1}#hud .d{font-size:14vmin;font-weight:700}#hud .s{font-size:10vmin;color:#fff}
+#hudClose{position:absolute;top:10px;right:10px;transform:scaleX(-1);z-index:16;background:#333;color:#fff;border-radius:10px;padding:10px 14px}
+.me{width:34px;height:34px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="search">
+  <div class="bar card"><span>🔍</span><input id="q" placeholder="ค้นหาสถานที่ในประเทศไทย" autocomplete="off"><button id="clearQ" class="btn sec" style="padding:6px 10px;display:none">✕</button></div>
+  <div id="results" class="card hidden"></div>
+</div>
+
+<div id="banner" class="hidden"><div id="bArrow">↑</div><div><div id="bDist">—</div><div id="bText"></div></div></div>
+
+<div class="fabs">
+  <button id="fLoc" title="ตำแหน่งฉัน">🎯</button>
+  <button id="fCompass" title="เหนือขึ้นบน">🧭</button>
+  <button id="fTheme" title="โหมดกลางวัน/กลางคืน">🌓</button>
+  <button id="fVoice" class="on" title="เสียงนำทาง">🔊</button>
+  <button id="fHud" class="hidden" title="HUD">🚘</button>
+  <button id="fOff" title="ดาวน์โหลดแผนที่ออฟไลน์">⬇️</button>
+</div>
+
+<div id="speedBox" class="hidden"><div id="spd"><b id="spdN">0</b><small>กม./ชม.</small></div><div id="limit" class="hidden">—</div></div>
+
+<div id="routePanel" class="panel card hidden">
+  <div id="chips" class="chips"></div>
+  <div class="row"><button id="goBtn" class="btn">▶ เริ่มนำทาง</button><button id="simBtn" class="btn sec">🎮 จำลอง</button><button id="cancelBtn" class="btn sec">✕</button></div>
+</div>
+
+<div id="navPanel" class="panel card hidden">
+  <div class="stats">
+    <div><b id="nEta">—</b><small>ถึงเวลา</small></div>
+    <div><b id="nDur">—</b><small>เวลาที่เหลือ</small></div>
+    <div><b id="nDist">—</b><small>ระยะทาง</small></div>
+    <button id="endBtn" class="end">จบ</button>
+  </div>
+</div>
+
+<div id="sheet" class="panel card hidden">
+  <div id="sheetName" style="font-weight:600;margin-bottom:10px">…</div>
+  <div class="row"><button id="shGo" class="btn">ไปที่นี่</button><button id="shFav" class="btn sec">⭐</button><button id="shCam" class="btn sec">📷+</button><button id="shClose" class="btn sec">✕</button></div>
+</div>
+
+<div id="hud" class="hidden"><div class="a" id="hA">↑</div><div class="d" id="hD">—</div><div class="s" id="hS">0</div></div>
+<button id="hudClose" class="hidden">ปิด HUD</button>
+<div id="toast" class="hidden"></div>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+'use strict';
+/* ---------- helpers ---------- */
+const $=s=>document.querySelector(s);
+const LS={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const rad=Math.PI/180,R=6371000;
+const dist=(a,b)=>{const dLa=(b[1]-a[1])*rad,dLo=(b[0]-a[0])*rad;const x=Math.sin(dLa/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const bearing=(a,b)=>{const y=Math.sin((b[0]-a[0])*rad)*Math.cos(b[1]*rad);const x=Math.cos(a[1]*rad)*Math.sin(b[1]*rad)-Math.sin(a[1]*rad)*Math.cos(b[1]*rad)*Math.cos((b[0]-a[0])*rad);return(Math.atan2(y,x)/rad+360)%360};
+const angDiff=(a,b)=>Math.abs(((a-b+540)%360)-180);
+function proj(p,a,b){const k=Math.cos(p[1]*rad)*111320,m=110540;const ax=(a[0]-p[0])*k,ay=(a[1]-p[1])*m,bx=(b[0]-p[0])*k,by=(b[1]-p[1])*m;const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;let t=l2?(-ax*dx-ay*dy)/l2:0;t=Math.max(0,Math.min(1,t));return{t,d:Math.hypot(ax+t*dx,ay+t*dy)}}
+const fmtD=m=>m<1000?`${Math.max(10,Math.round(m/10)*10)} ม.`:`${(m/1000).toFixed(m<10000?1:0)} กม.`;
+const sayD=m=>m<1000?`${Math.round(m/10)*10} เมตร`:`${(m/1000).toFixed(1)} กิโลเมตร`;
+const fmtT=s=>{const m=Math.round(s/60);return m<60?`${m} นาที`:`${Math.floor(m/60)} ชม. ${m%60} น.`};
+const clock=s=>new Date(Date.now()+s*1000).toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'});
+let toastT;function toast(t,ms=3000){const e=$('#toast');e.textContent=t;e.classList.remove('hidden');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.add('hidden'),ms)}
+let voiceOn=true;
+function say(t){if(!voiceOn||!('speechSynthesis' in window))return;const u=new SpeechSynthesisUtterance(t);u.lang='th-TH';speechSynthesis.cancel();speechSynthesis.speak(u)}
+
+/* ---------- Thai instructions ---------- */
+const MOD={left:'เลี้ยวซ้าย',right:'เลี้ยวขวา','slight left':'เบี่ยงซ้าย','slight right':'เบี่ยงขวา','sharp left':'เลี้ยวซ้ายหักศอก','sharp right':'เลี้ยวขวาหักศอก',straight:'ตรงไป',uturn:'กลับรถ'};
+function instr(s){
+  const n=s.name?` เข้า${s.name}`:'';
+  switch(s.type){
+    case'arrive':return'ถึงจุดหมายปลายทาง';
+    case'depart':return'เริ่มออกเดินทาง'+(s.name?` บน${s.name}`:'');
+    case'roundabout':case'rotary':return`เข้าวงเวียน ออกทางที่ ${s.exit||1}`+n;
+    case'exit roundabout':case'exit rotary':return'ออกจากวงเวียน'+n;
+    case'merge':return'เข้าสู่ถนนหลัก'+n;
+    case'on ramp':return'ขึ้นทางลาด'+n;
+    case'off ramp':return'ลงทางออก'+n;
+    case'fork':return(s.mod&&s.mod.includes('left')?'ชิดซ้ายที่ทางแยก':'ชิดขวาที่ทางแยก')+n;
+    default:return(MOD[s.mod]||'ตรงไป')+n;
+  }
+}
+function icon(s){
+  if(s.type==='arrive')return'⚑';
+  if(s.type==='depart')return'↑';
+  if(/roundabout|rotary/.test(s.type))return'⟳';
+  return{left:'↰',right:'↱','slight left':'↖','slight right':'↗','sharp left':'↰','sharp right':'↱',straight:'↑',uturn:'↶'}[s.mod]||'↑';
+}
+
+/* ---------- route prep / snapping ---------- */
+function prep(r){
+  const coords=r.geometry.coordinates,cum=[0];
+  for(let i=1;i<coords.length;i++)cum.push(cum[i-1]+dist(coords[i-1],coords[i]));
+  const steps=[];let from=0;
+  for(const leg of r.legs)for(const st of leg.steps){
+    let idx=from;
+    if(steps.length){let best=1e12;for(let i=from;i<coords.length;i++){const d=dist(coords[i],st.maneuver.location);if(d<best){best=d;idx=i;if(d<3)break}}}
+    from=idx;
+    steps.push({start:cum[idx],type:st.maneuver.type,mod:st.maneuver.modifier,exit:st.maneuver.exit,name:st.name||''});
+  }
+  return{raw:r,geometry:r.geometry,coords,cum,steps,distance:cum[cum.length-1],duration:r.duration};
+}
+function snap(rt,p,hint){
+  const n=rt.coords.length;let best={d:1e12,i:0,t:0};
+  const scan=(a,b)=>{for(let i=a;i<b;i++){const q=proj(p,rt.coords[i],rt.coords[i+1]);if(q.d<best.d)best={d:q.d,i,t:q.t}}};
+  scan(Math.max(0,hint-3),Math.min(n-1,hint+300));
+  if(best.d>80)scan(0,n-1);
+  return{i:best.i,off:best.d,along:rt.cum[best.i]+best.t*(rt.cum[best.i+1]-rt.cum[best.i])};
+}
+function pointAt(rt,m){
+  let lo=0,hi=rt.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;rt.cum[mid]<=m?lo=mid:hi=mid}
+  const seg=rt.cum[hi]-rt.cum[lo]||1,t=Math.min(1,(m-rt.cum[lo])/seg),a=rt.coords[lo],b=rt.coords[hi];
+  return{lng:a[0]+(b[0]-a[0])*t,lat:a[1]+(b[1]-a[1])*t,hdg:bearing(a,b)};
+}
+
+/* ---------- map ---------- */
+const STYLE={day:'https://tiles.openfreemap.org/styles/liberty',night:'https://tiles.openfreemap.org/styles/dark'};
+let night=LS.get('night',(h=>h>=18||h<6)(new Date().getHours()));
+document.body.classList.toggle('night',night);
+const map=new maplibregl.Map({container:'map',style:night?STYLE.night:STYLE.day,center:[100.5018,13.7563],zoom:11,maxBounds:[[94,3],[108,22.5]],attributionControl:{compact:true}});
+map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-right');
+
+let routes=[],selIdx=0,dest=null,lastFC={type:'FeatureCollection',features:[]};
+function ensureLayers(){
+  if(!map.getSource('routes'))map.addSource('routes',{type:'geojson',data:lastFC});
+  const add=(id,filter,color,w)=>{if(!map.getLayer(id))map.addLayer({id,type:'line',source:'routes',filter,layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':color,'line-width':w}})};
+  add('route-alt',['==',['get','sel'],0],'#9aa0a6',6);
+  add('route-casing',['==',['get','sel'],1],'#0b4db5',11);
+  add('route-main',['==',['get','sel'],1],'#4285f4',7);
+}
+map.on('style.load',ensureLayers);
+map.on('click','route-alt',e=>{const i=e.features[0].properties.i;selectRoute(+i)});
+function drawRoutes(){
+  lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:r.geometry}))};
+  const s=map.getSource('routes');if(s)s.setData(lastFC);
+}
+let destMarker=null;
+function setDestMarker(){if(destMarker)destMarker.remove();destMarker=dest?new maplibregl.Marker({color:'#d93025'}).setLngLat([dest.lng,dest.lat]).addTo(map):null}
+
+/* ---------- my position ---------- */
+let me=null,follow=false,firstFix=true,simOn=false,lastFix=null;
+const meEl=document.createElement('div');meEl.className='me';
+meEl.innerHTML='<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="rgba(26,115,232,.25)"/><path d="M17 4 L27 28 L17 22 L7 28 Z" fill="#1a73e8" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+const meMarker=new maplibregl.Marker({element:meEl,rotationAlignment:'map',pitchAlignment:'map'});
+function onPos(p){
+  if(!p.hdg&&lastFix&&dist([lastFix.lng,lastFix.lat],[p.lng,p.lat])>3)p.hdg=bearing([lastFix.lng,lastFix.lat],[p.lng,p.lat]);
+  if(p.spd==null&&lastFix){const dt=(p.t-lastFix.t)/1000;if(dt>0)p.spd=dist([lastFix.lng,lastFix.lat],[p.lng,p.lat])/dt}
+  p.hdg=p.hdg??(lastFix?lastFix.hdg:0);p.spd=p.spd||0;
+  lastFix=p;me=p;
+  meMarker.setLngLat([p.lng,p.lat]).setRotation(p.hdg||0);if(!meMarker._map)meMarker.addTo(map);
+  if(firstFix){firstFix=false;map.flyTo({center:[p.lng,p.lat],zoom:15})}
+  if(nav)navTick(p);else if(follow)map.easeTo({center:[p.lng,p.lat],duration:600});
+}
+if('geolocation' in navigator){
+  navigator.geolocation.watchPosition(g=>{if(simOn)return;onPos({lng:g.coords.longitude,lat:g.coords.latitude,hdg:g.coords.heading,spd:g.coords.speed,t:g.timestamp})},
+    e=>toast('ไม่สามารถอ่านตำแหน่ง GPS ได้ — ใช้โหมดจำลองเพื่อทดสอบ',5000),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+}
+map.on('dragstart',e=>{if(e.originalEvent){follow=false;$('#fLoc').classList.remove('on')}});
+
+/* ---------- search ---------- */
+let favs=LS.get('favs',[]),qT;
+const q=$('#q'),resBox=$('#results');
+function showResults(list,fav){
+  resBox.innerHTML='';
+  if(!list.length){resBox.classList.add('hidden');return}
+  for(const it of list){const d=document.createElement('div');d.innerHTML=`${fav?'⭐ ':''}<b></b><small></small>`;d.querySelector('b').textContent=it.name;d.querySelector('small').textContent=it.sub||'';d.onclick=()=>{q.value=it.name;resBox.classList.add('hidden');setDest(it)};resBox.appendChild(d)}
+  resBox.classList.remove('hidden');
+}
+q.addEventListener('focus',()=>{if(!q.value&&favs.length)showResults(favs,true)});
+q.addEventListener('input',()=>{
+  $('#clearQ').style.display=q.value?'':'none';clearTimeout(qT);
+  if(!q.value){showResults(favs,true);return}
+  if(q.value.length<2)return;
+  qT=setTimeout(async()=>{
+    try{
+      const b=map.getBounds();
+      const u=`https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=th&accept-language=th&limit=7&viewbox=${b.getWest()},${b.getNorth()},${b.getEast()},${b.getSouth()}&q=${encodeURIComponent(q.value)}`;
+      const j=await (await fetch(u)).json();
+      showResults(j.map(x=>({name:x.name||x.display_name.split(',')[0],sub:x.display_name,lng:+x.lon,lat:+x.lat})));
+    }catch{toast('ค้นหาไม่ได้ (ออฟไลน์?)')}
+  },500);
+});
+$('#clearQ').onclick=()=>{q.value='';$('#clearQ').style.display='none';resBox.classList.add('hidden')};
+
+/* ---------- routing ---------- */
+async function fetchRoutes(o,d){
+  const u=`https://router.project-osrm.org/route/v1/driving/${o.lng},${o.lat};${d.lng},${d.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
+  const j=await (await fetch(u)).json();
+  if(j.code!=='Ok')throw new Error(j.code);
+  return j.routes.map(prep);
+}
+async function setDest(d){
+  dest=d;setDestMarker();$('#sheet').classList.add('hidden');
+  const o=me?{lng:me.lng,lat:me.lat}:map.getCenter();
+  if(!me)toast('ยังไม่พบ GPS — ใช้กลางแผนที่เป็นจุดเริ่มต้น',4000);
+  try{
+    routes=await fetchRoutes(o,d);selIdx=0;drawRoutes();showRoutePanel();
+    const bb=new maplibregl.LngLatBounds();routes[0].coords.forEach(c=>bb.extend(c));
+    map.fitBounds(bb,{padding:{top:120,bottom:220,left:40,right:70},pitch:0,bearing:0});
+  }catch(e){toast('คำนวณเส้นทางไม่สำเร็จ: '+e.message)}
+}
+function showRoutePanel(){
+  const c=$('#chips');c.innerHTML='';
+  routes.forEach((r,i)=>{const b=document.createElement('button');b.className='chip'+(i===selIdx?' sel':'');b.innerHTML=`<b>${fmtT(r.duration)}</b>${(r.distance/1000).toFixed(1)} กม.${i===0?' · เร็วที่สุด':''}`;b.onclick=()=>selectRoute(i);c.appendChild(b)});
+  $('#routePanel').classList.remove('hidden');$('#search').classList.add('hidden');
+}
+function selectRoute(i){selIdx=i;drawRoutes();showRoutePanel()}
+function clearRoute(){
+  routes=[];dest=null;setDestMarker();drawRoutes();
+  $('#routePanel').classList.add('hidden');$('#search').classList.remove('hidden');
+}
+$('#cancelBtn').onclick=clearRoute;
+
+/* ---------- speed limit & cameras ---------- */
+const OVERPASS='https://overpass-api.de/api/interpreter';
+let limit=null,lastLimitT=0,osmCams=[],userCams=LS.get('cams',[]),camAlerted=new Set();
+async function op(q){const r=await fetch(OVERPASS,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'data='+encodeURIComponent(q)});return r.json()}
+async function fetchLimit(p){
+  if(Date.now()-lastLimitT<7000)return;lastLimitT=Date.now();
+  try{const j=await op(`[out:json][timeout:6];way(around:20,${p.lat},${p.lng})[highway][maxspeed];out tags 1;`);
+    const w=j.elements[0];const v=w?parseInt(w.tags.maxspeed):NaN;limit=isNaN(v)?null:v}catch{}
+}
+async function fetchCams(rt){
+  osmCams=[];camAlerted.clear();
+  const bb=new maplibregl.LngLatBounds();rt.coords.forEach(c=>bb.extend(c));
+  if(bb.getNorth()-bb.getSouth()>6)return;
+  try{const j=await op(`[out:json][timeout:20];node["highway"="speed_camera"](${bb.getSouth()},${bb.getWest()},${bb.getNorth()},${bb.getEast()});out;`);
+    osmCams=j.elements.map(e=>({id:'o'+e.id,lng:e.lon,lat:e.lat}))}catch{}
+}
+function camCheck(p){
+  for(const c of [...osmCams,...userCams]){
+    const d=dist([p.lng,p.lat],[c.lng,c.lat]);
+    if(d>1000)camAlerted.delete(c.id);
+    else if(d<450&&!camAlerted.has(c.id)&&(!p.hdg||angDiff(bearing([p.lng,p.lat],[c.lng,c.lat]),p.hdg)<50)){
+      camAlerted.add(c.id);say(`ระวังกล้องจับความเร็ว อีก ${sayD(d)}`);toast('📷 กล้องจับความเร็วข้างหน้า',4000);
+    }
+  }
+}
+
+/* ---------- navigation ---------- */
+let nav=null,wake=null;
+async function startNav(sim){
+  if(!routes.length)return;
+  if(!sim&&!me){toast('ยังไม่พบตำแหน่ง GPS — ลองโหมดจำลอง');return}
+  const rt=routes[selIdx];
+  nav={rt,hint:0,cur:0,spoken:{},off:0,rerouting:false,arrived:false};
+  simOn=!!sim;follow=true;$('#fLoc').classList.add('on');
+  $('#routePanel').classList.add('hidden');$('#navPanel').classList.remove('hidden');$('#banner').classList.remove('hidden');
+  $('#speedBox').classList.remove('hidden');$('#fHud').classList.remove('hidden');
+  fetchCams(rt);limit=null;
+  try{wake=await navigator.wakeLock?.request('screen')}catch{}
+  say('เริ่มนำทาง '+instr(rt.steps[1]||rt.steps[0]));
+  if(sim)runSim(rt);else if(me)navTick(me);
+}
+function endNav(){
+  nav=null;clearInterval(simTimer);simOn=false;follow=false;$('#fLoc').classList.remove('on');
+  $('#navPanel').classList.add('hidden');$('#banner').classList.add('hidden');$('#speedBox').classList.add('hidden');$('#fHud').classList.add('hidden');closeHud();
+  try{wake?.release()}catch{}
+  map.easeTo({pitch:0,bearing:0,padding:{top:0}});clearRoute();
+}
+function navTick(p){
+  const rt=nav.rt,s=snap(rt,[p.lng,p.lat],nav.hint);nav.hint=s.i;
+  if(s.off>60&&!simOn){if(++nav.off>=3&&!nav.rerouting)reroute(p)}else nav.off=0;
+  const along=s.along,left=Math.max(0,rt.distance-along);
+  while(nav.cur+1<rt.steps.length-1&&rt.steps[nav.cur+1].start<=along+5)nav.cur++;
+  const k=Math.min(nav.cur+1,rt.steps.length-1),st=rt.steps[k];
+  const dM=Math.max(0,(k===rt.steps.length-1?rt.distance:st.start)-along);
+  const text=instr(st);
+  $('#bArrow').textContent=icon(st);$('#bDist').textContent=dM<25?'ตอนนี้':fmtD(dM);$('#bText').textContent=text;
+  $('#hA').textContent=icon(st);$('#hD').textContent=dM<25?'ตอนนี้':fmtD(dM);
+  const sec=rt.duration*(left/rt.distance);
+  $('#nEta').textContent=clock(sec);$('#nDur').textContent=fmtT(sec);$('#nDist').textContent=fmtD(left);
+  const kmh=Math.round(p.spd*3.6);$('#spdN').textContent=kmh;$('#hS').textContent=kmh;
+  fetchLimit(p);const lb=$('#limit');
+  if(limit){lb.textContent=limit;lb.classList.remove('hidden')}else lb.classList.add('hidden');
+  const over=limit&&kmh>limit+5;$('#spd').classList.toggle('over',!!over);
+  if(over&&!nav.warned){nav.warned=true;say('คุณขับเร็วเกินกำหนด')}if(!over)nav.warned=false;
+  // voice prompts
+  const sp=nav.spoken;
+  for(const [lvl,th] of [[1,90],[2,300],[3,900]]){
+    if(dM<=th&&!sp[k+'_'+lvl]){for(let l=1;l<=lvl;l++)sp[k+'_'+l]=1;say(lvl===1?text:`อีก ${sayD(th)} ${text}`);break}
+  }
+  camCheck(p);
+  if(left<30&&!nav.arrived){nav.arrived=true;say('ถึงจุดหมายปลายทางแล้ว');toast('🏁 ถึงจุดหมายแล้ว',4000);setTimeout(endNav,3500);return}
+  if(follow)map.easeTo({center:[p.lng,p.lat],bearing:p.hdg||map.getBearing(),pitch:55,zoom:17.3-(kmh>80?1.3:kmh>40?.6:0),padding:{top:260},duration:900,easing:t=>t});
+}
+async function reroute(p){
+  nav.rerouting=true;say('ออกนอกเส้นทาง กำลังคำนวณใหม่');toast('กำลังคำนวณเส้นทางใหม่…');
+  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};fetchCams(r[0])}catch{}
+  nav.off=0;nav.rerouting=false;
+}
+/* simulation */
+let simTimer,simSpeed=70;
+function runSim(rt){
+  let along=0;clearInterval(simTimer);toast('โหมดจำลอง — แตะป้ายความเร็วเพื่อเปลี่ยน',4000);
+  simTimer=setInterval(()=>{
+    if(!nav||nav.rt!==rt){if(nav)rt=nav.rt;else return}
+    along=Math.min(rt.distance,along+simSpeed/3.6*0.5);
+    const a=pointAt(rt,along),b=pointAt(rt,Math.min(rt.distance,along+10));
+    onPos({lng:a.lng,lat:a.lat,hdg:along<rt.distance?bearing([a.lng,a.lat],[b.lng,b.lat]):a.hdg,spd:simSpeed/3.6,t:Date.now()});
+  },500);
+}
+$('#spd').onclick=()=>{if(simOn){simSpeed=simSpeed>=130?30:simSpeed+20;toast(`ความเร็วจำลอง ${simSpeed} กม./ชม.`,1500)}};
+$('#goBtn').onclick=()=>startNav(false);
+$('#simBtn').onclick=()=>startNav(true);
+$('#endBtn').onclick=endNav;
+
+/* ---------- long-press place sheet ---------- */
+let pressed=null,pressT;
+async function openPlace(ll){
+  pressed={lng:ll.lng,lat:ll.lat,name:`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`};
+  $('#sheetName').textContent=pressed.name;$('#sheet').classList.remove('hidden');
+  try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${ll.lat}&lon=${ll.lng}`)).json();
+    if(j.display_name){pressed.name=j.name||j.display_name.split(',')[0];pressed.sub=j.display_name;$('#sheetName').textContent=j.display_name}}catch{}
+}
+map.on('contextmenu',e=>openPlace(e.lngLat));
+map.on('touchstart',e=>{if(e.originalEvent.touches.length>1)return;pressT=setTimeout(()=>openPlace(e.lngLat),650)});
+['touchend','touchmove','dragstart','zoomstart'].forEach(ev=>map.on(ev,()=>clearTimeout(pressT)));
+$('#shGo').onclick=()=>setDest(pressed);
+$('#shClose').onclick=()=>$('#sheet').classList.add('hidden');
+$('#shFav').onclick=()=>{favs.push(pressed);LS.set('favs',favs);toast('บันทึกที่โปรดแล้ว ⭐');$('#sheet').classList.add('hidden')};
+$('#shCam').onclick=()=>{userCams.push({id:'u'+Date.now(),lng:pressed.lng,lat:pressed.lat});LS.set('cams',userCams);toast('เพิ่มจุดกล้องจับความเร็วแล้ว 📷');$('#sheet').classList.add('hidden')};
+
+/* ---------- buttons ---------- */
+$('#fLoc').onclick=()=>{if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}follow=true;$('#fLoc').classList.add('on');map.easeTo({center:[me.lng,me.lat],zoom:Math.max(map.getZoom(),15),duration:600})};
+$('#fCompass').onclick=()=>{follow=false;$('#fLoc').classList.remove('on');map.easeTo({bearing:0,pitch:0,padding:{top:0}})};
+$('#fTheme').onclick=()=>{night=!night;LS.set('night',night);document.body.classList.toggle('night',night);map.setStyle(night?STYLE.night:STYLE.day)};
+$('#fVoice').onclick=e=>{voiceOn=!voiceOn;e.currentTarget.classList.toggle('on',voiceOn);e.currentTarget.textContent=voiceOn?'🔊':'🔇'};
+function closeHud(){$('#hud').classList.add('hidden');$('#hudClose').classList.add('hidden')}
+$('#fHud').onclick=()=>{$('#hud').classList.remove('hidden');$('#hudClose').classList.remove('hidden')};
+$('#hudClose').onclick=closeHud;
+
+/* ---------- offline tile download ---------- */
+const tileXY=(lng,lat,z)=>{const n=2**z;return[Math.floor((lng+180)/360*n),Math.floor((1-Math.log(Math.tan(lat*rad)+1/Math.cos(lat*rad))/Math.PI)/2*n)]};
+$('#fOff').onclick=async()=>{
+  if(!navigator.serviceWorker?.controller){toast('ต้องเปิดผ่าน http://localhost หรือ HTTPS และรีเฟรชหนึ่งครั้งก่อน',5000);return}
+  try{
+    const tj=await (await fetch('https://tiles.openfreemap.org/planet')).json();const tpl=tj.tiles[0];
+    const b=map.getBounds(),zMin=6;let zMax=14,list=[];
+    const build=zm=>{const out=[];for(let z=zMin;z<=zm;z++){const[x0,y1]=tileXY(b.getWest(),b.getSouth(),z),[x1,y0]=tileXY(b.getEast(),b.getNorth(),z);for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)out.push([z,x,y])}return out};
+    for(;zMax>=zMin;zMax--){list=build(zMax);if(list.length<=2500)break}
+    if(!confirm(`ดาวน์โหลดแผนที่บริเวณที่เห็นอยู่ ${list.length} ไทล์ (ซูมถึงระดับ ${zMax}) ?`))return;
+    let done=0;const work=async()=>{while(list.length){const[z,x,y]=list.pop();try{await fetch(tpl.replace('{z}',z).replace('{x}',x).replace('{y}',y))}catch{}if(++done%25===0)toast(`ดาวน์โหลด… ${done}`,1500)}};
+    await Promise.all(Array.from({length:6},work));toast('ดาวน์โหลดเสร็จแล้ว ✅ (ค้นหา/คำนวณเส้นทางยังต้องใช้อินเทอร์เน็ต)',5000);
+  }catch(e){toast('ดาวน์โหลดไม่สำเร็จ: '+e.message)}
+};
+
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
