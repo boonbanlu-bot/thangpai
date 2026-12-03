@@ -61,6 +61,14 @@ button{font:inherit;cursor:pointer;border:0}
 #hud .a{font-size:30vmin;line-height:1}#hud .d{font-size:14vmin;font-weight:700}#hud .s{font-size:10vmin;color:#fff}
 #hudClose{position:absolute;top:10px;right:10px;transform:scaleX(-1);z-index:16;background:#333;color:#fff;border-radius:10px;padding:10px 14px}
 .me{width:34px;height:34px}
+.pin{position:relative;width:34px;height:34px;border-radius:50%;background:var(--pc,#d93025);border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 2px 6px rgba(0,0,0,.45);cursor:pointer}
+.pin::after{content:'';position:absolute;left:50%;bottom:-9px;margin-left:-6px;border:6px solid transparent;border-top-color:var(--pc,#d93025);border-bottom:0}
+.pin .pl{display:none;position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);background:var(--card);color:var(--fg);padding:2px 7px;border-radius:8px;font-size:11px;font-weight:600;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis;box-shadow:var(--shadow)}
+body.zl .pin .pl{display:block}
+#cross{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;z-index:7;pointer-events:none}
+#cross::before,#cross::after{content:'';position:absolute;background:#d93025;box-shadow:0 0 0 1px #fff}
+#cross::before{left:0;right:0;top:23px;height:2px}
+#cross::after{top:0;bottom:0;left:23px;width:2px}
 </style>
 </head>
 <body>
@@ -110,10 +118,13 @@ button{font:inherit;cursor:pointer;border:0}
   </div>
 </div>
 
-<div id="sheet" class="panel card hidden">
+<div id="sheet" class="panel card hidden" style="max-height:82vh;overflow:auto">
   <input id="sheetEdit" placeholder="ตั้งชื่อสถานที่" autocomplete="off" style="width:100%;padding:10px;border-radius:10px;border:1px solid #888;background:transparent;color:var(--fg);font-size:16px;font-weight:600">
-  <div id="sheetName" style="color:var(--mut);font-size:13px;margin:6px 0 10px"></div>
-  <div class="row"><button id="shGo" class="btn">ไปที่นี่</button><button id="shFav" class="btn sec">📌 บันทึก</button><button id="shCam" class="btn sec" title="เพิ่มกล้องจับความเร็ว">📷+</button><button id="shDel" class="btn sec hidden" title="ลบหมุด">🗑</button><button id="shClose" class="btn sec">✕</button></div>
+  <div id="catRow" style="display:flex;gap:6px;overflow:auto;margin:8px 0"></div>
+  <textarea id="sheetNote" rows="2" placeholder="บันทึกเพิ่มเติม (เช่น ชั้นจอดรถ เบอร์โทร เวลาเปิด-ปิด)" style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid #888;background:transparent;color:var(--fg);font:inherit;font-size:14px;resize:none"></textarea>
+  <div id="sheetName" style="color:var(--mut);font-size:13px;margin:6px 0 2px"></div>
+  <div id="sheetCoord" style="color:var(--mut);font-size:12px;margin-bottom:10px;font-variant-numeric:tabular-nums"></div>
+  <div class="row" style="flex-wrap:wrap"><button id="shGo" class="btn">ไปที่นี่</button><button id="shFav" class="btn sec">📌 บันทึก</button><button id="shAdj" class="btn sec" title="ปรับตำแหน่งให้แม่นยำ">📐</button><button id="shCam" class="btn sec" title="เพิ่มกล้องจับความเร็ว">📷+</button><button id="shDel" class="btn sec hidden" title="ลบหมุด">🗑</button><button id="shClose" class="btn sec">✕</button></div>
 </div>
 
 <div id="placesPanel" class="panel card hidden" style="z-index:8;max-height:65vh;display:flex;flex-direction:column">
@@ -126,6 +137,8 @@ button{font:inherit;cursor:pointer;border:0}
 <div id="hud" class="hidden"><div class="a" id="hA">↑</div><div class="d" id="hD">—</div><div class="s" id="hS">0</div></div>
 <button id="hudClose" class="hidden">ปิด HUD</button>
 <div id="layerMenu" class="card hidden" style="position:absolute;right:66px;top:50%;transform:translateY(-50%);z-index:9;padding:10px;min-width:230px"></div>
+<div id="cross" class="hidden"></div>
+<div id="adjBar" class="panel card hidden" style="z-index:9"><div style="font-weight:600">📐 เลื่อนแผนที่ให้กากบาทตรงจุดที่ต้องการ</div><div id="adjCoord" style="color:var(--mut);margin:4px 0 10px;font-variant-numeric:tabular-nums"></div><div class="row"><button id="adjOk" class="btn">✓ ยืนยันตำแหน่ง</button><button id="adjCancel" class="btn sec">ยกเลิก</button></div></div>
 <div id="toast" class="hidden"></div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -275,11 +288,16 @@ map.on('dragstart',e=>{if(e.originalEvent){follow=false;$('#fLoc').classList.rem
 
 /* ---------- search ---------- */
 let favs=LS.get('favs',[]),qT;
+function parseCoord(s){
+  const m=s.trim().match(/^(-?\d{1,3}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);if(!m)return null;
+  const a=+m[1],b=+m[2],ok=(la,lo)=>la>=3&&la<=22.5&&lo>=94&&lo<=108;
+  if(ok(a,b))return{lat:a,lng:b};if(ok(b,a))return{lat:b,lng:a};return null;
+}
 const q=$('#q'),resBox=$('#results');
 function showResults(list,fav){
   resBox.innerHTML='';
   if(!list.length){resBox.classList.add('hidden');return}
-  for(const it of list){const d=document.createElement('div');d.innerHTML=`${fav?'⭐ ':''}<b></b><small></small>`;d.querySelector('b').textContent=it.name;d.querySelector('small').textContent=it.sub||'';d.onclick=()=>{q.value=it.name;resBox.classList.add('hidden');setDest(it)};resBox.appendChild(d)}
+  for(const it of list){const d=document.createElement('div');d.innerHTML=`${fav?((CAT[it.cat||'other']||CAT.other).e+' '):''}<b></b><small></small>`;d.querySelector('b').textContent=it.name;d.querySelector('small').textContent=it.sub||'';d.onclick=()=>{resBox.classList.add('hidden');if(it.coord){map.flyTo({center:[it.lng,it.lat],zoom:17});openPlace({lng:it.lng,lat:it.lat});return}q.value=it.name;setDest(it)};resBox.appendChild(d)}
   resBox.classList.remove('hidden');
 }
 q.addEventListener('focus',()=>{if(!q.value&&favs.length)showResults(favs,true)});
@@ -287,6 +305,8 @@ q.addEventListener('input',()=>{
   $('#clearQ').style.display=q.value?'':'none';clearTimeout(qT);
   if(!q.value){showResults(favs,true);return}
   if(q.value.length<2)return;
+  const cm=parseCoord(q.value);
+  if(cm){showResults([{name:`พิกัด ${cm.lat.toFixed(5)}, ${cm.lng.toFixed(5)}`,sub:'แตะเพื่อไปยังพิกัดนี้ แล้วปักหมุดหรือนำทาง',lat:cm.lat,lng:cm.lng,coord:true}]);return}
   qT=setTimeout(async()=>{
     try{
       const b=map.getBounds();
@@ -445,56 +465,103 @@ $('#simBtn').onclick=()=>startNav(true);
 $('#endBtn').onclick=endNav;
 
 /* ---------- long-press place sheet + saved pins ---------- */
-let pressed=null,pressT,pinMarkers=[];
-favs.forEach((f,i)=>{if(!f.id)f.id='p'+Date.now()+i});LS.set('favs',favs);
+const CAT={
+  home:{e:'🏠',l:'บ้าน',c:'#1a73e8'},work:{e:'🏢',l:'ที่ทำงาน',c:'#5f6368'},food:{e:'🍜',l:'อาหาร',c:'#e8710a'},
+  fuel:{e:'⛽',l:'ปั๊มน้ำมัน',c:'#188038'},park:{e:'🅿️',l:'ที่จอดรถ',c:'#1967d2'},stay:{e:'🛏️',l:'ที่พัก',c:'#9334e6'},
+  sight:{e:'📸',l:'ท่องเที่ยว',c:'#d01884'},other:{e:'📍',l:'อื่นๆ',c:'#d93025'}
+};
+let pressed=null,pressT,pinMarkers=[],curCat='other',adj=false;
+favs.forEach((f,i)=>{if(!f.id)f.id='p'+Date.now()+i;if(!CAT[f.cat])f.cat='other'});LS.set('favs',favs);
+const coordName=o=>`${o.lat.toFixed(5)}, ${o.lng.toFixed(5)}`;
+const isCoordName=s=>/^-?\d+\.\d+, -?\d+\.\d+$/.test(s);
+function pinEl(f){
+  const c=CAT[f.cat]||CAT.other,el=document.createElement('div'),pin=document.createElement('div');
+  pin.className='pin';pin.style.setProperty('--pc',c.c);pin.title=f.name;
+  pin.innerHTML='<span class="pe"></span><span class="pl"></span>';
+  pin.querySelector('.pe').textContent=c.e;pin.querySelector('.pl').textContent=f.name;
+  pin.addEventListener('click',e=>{e.stopPropagation();if(!adj)openSaved(f)});
+  el.appendChild(pin);return el;
+}
 function renderPins(){
   pinMarkers.forEach(m=>m.remove());pinMarkers=[];
-  for(const f of favs){
-    const el=document.createElement('div');el.textContent='📍';el.title=f.name;
-    el.style.cssText='font-size:30px;line-height:1;cursor:pointer;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))';
-    el.addEventListener('click',e=>{e.stopPropagation();openSaved(f)});
-    pinMarkers.push(new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([f.lng,f.lat]).addTo(map));
-  }
+  for(const f of favs)pinMarkers.push(new maplibregl.Marker({element:pinEl(f),anchor:'bottom',offset:[0,-7]}).setLngLat([f.lng,f.lat]).addTo(map));
 }
+map.on('zoom',()=>document.body.classList.toggle('zl',map.getZoom()>=14));
 function renderPlaces(){
   $('#plCount').textContent=favs.length;const box=$('#plList');box.innerHTML='';
   if(!favs.length){box.innerHTML='<div style="color:var(--mut);padding:10px 0">ยังไม่มีหมุด — กดค้างบนแผนที่เพื่อปักหมุด</div>';return}
   for(const f of favs){
     const d=document.createElement('div');d.style.cssText='padding:10px 4px;border-top:1px solid rgba(128,128,128,.25);cursor:pointer';
-    d.innerHTML='📍 <b></b><small style="display:block;color:var(--mut)"></small>';
-    d.querySelector('b').textContent=f.name;d.querySelector('small').textContent=f.sub||'';
+    d.innerHTML='<span class="e"></span> <b></b><small class="n" style="display:block"></small><small class="s" style="display:block;color:var(--mut)"></small>';
+    d.querySelector('.e').textContent=(CAT[f.cat]||CAT.other).e;d.querySelector('b').textContent=f.name;
+    d.querySelector('.n').textContent=f.note||'';d.querySelector('.s').textContent=f.sub||coordName(f);
     d.onclick=()=>{map.flyTo({center:[f.lng,f.lat],zoom:Math.max(map.getZoom(),15)});openSaved(f)};
     box.appendChild(d);
   }
 }
+function renderCats(){
+  const row=$('#catRow');row.innerHTML='';
+  for(const [k,c] of Object.entries(CAT)){
+    const b=document.createElement('button');b.className='chip'+(k===curCat?' sel':'');b.style.padding='6px 10px';b.textContent=c.e+' '+c.l;
+    b.onclick=()=>{curCat=k;renderCats()};row.appendChild(b);
+  }
+}
 function showSheet(){
-  const saved=!!pressed.id;
-  $('#sheetEdit').value=pressed.name;$('#sheetName').textContent=pressed.sub||'';
-  $('#shFav').textContent=saved?'💾 เก็บชื่อ':'📌 บันทึก';
+  const saved=!!pressed.id;curCat=pressed.cat||'other';
+  $('#sheetEdit').value=pressed.name;$('#sheetNote').value=pressed.note||'';
+  $('#sheetName').textContent=pressed.sub||'';$('#sheetCoord').textContent='พิกัด '+coordName(pressed);
+  renderCats();
+  $('#shFav').textContent=saved?'💾 เก็บ':'📌 บันทึก';
   $('#shDel').classList.toggle('hidden',!saved);$('#shCam').classList.toggle('hidden',saved);
   $('#placesPanel').classList.add('hidden');$('#sheet').classList.remove('hidden');
 }
-async function openPlace(ll){
-  const mine=pressed={lng:ll.lng,lat:ll.lat,name:`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`,sub:''};showSheet();
-  const def=mine.name;
-  try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${ll.lat}&lon=${ll.lng}`)).json();
-    if(j.display_name&&pressed===mine){
-      mine.name=j.name||j.display_name.split(',')[0];mine.sub=j.display_name;
-      if($('#sheetEdit').value===def)$('#sheetEdit').value=mine.name;
-      $('#sheetName').textContent=mine.sub;
-    }}catch{}
+function syncEdits(){pressed.name=$('#sheetEdit').value.trim()||pressed.name;pressed.note=$('#sheetNote').value.trim();pressed.cat=curCat}
+async function reverseInto(obj){
+  try{
+    const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${obj.lat}&lon=${obj.lng}`)).json();
+    if(!j.display_name||pressed!==obj)return;
+    const wasCoord=isCoordName(obj.name)&&$('#sheetEdit').value===obj.name;
+    obj.sub=j.display_name;$('#sheetName').textContent=obj.sub;
+    if(wasCoord){obj.name=j.name||j.display_name.split(',')[0];$('#sheetEdit').value=obj.name}
+  }catch{}
 }
-function openSaved(f){pressed=f;showSheet()}
-const curName=()=>$('#sheetEdit').value.trim()||pressed.name;
-map.on('contextmenu',e=>openPlace(e.lngLat));
-map.on('touchstart',e=>{if(e.originalEvent.touches.length>1)return;pressT=setTimeout(()=>openPlace(e.lngLat),650)});
+function openPlace(ll){
+  pressed={lng:ll.lng,lat:ll.lat,name:coordName(ll),sub:'',cat:'other',note:''};showSheet();reverseInto(pressed);
+}
+function openSaved(f){pressed={...f};showSheet()}
+/* precise adjust mode: crosshair at map centre */
+function updAdj(){const c=map.getCenter();$('#adjCoord').textContent=`${c.lat.toFixed(6)}, ${c.lng.toFixed(6)}`}
+map.on('move',()=>{if(adj)updAdj()});
+function startAdjust(){
+  syncEdits();adj=true;follow=false;$('#fLoc').classList.remove('on');
+  $('#sheet').classList.add('hidden');$('#search').classList.add('hidden');
+  $('#cross').classList.remove('hidden');$('#adjBar').classList.remove('hidden');
+  map.flyTo({center:[pressed.lng,pressed.lat],zoom:Math.max(map.getZoom(),18),padding:{top:0,bottom:0,left:0,right:0},pitch:0});
+  updAdj();
+}
+function endAdjust(ok){
+  adj=false;$('#cross').classList.add('hidden');$('#adjBar').classList.add('hidden');
+  if(!routes.length)$('#search').classList.remove('hidden');
+  if(ok){
+    const c=map.getCenter(),moved=dist([pressed.lng,pressed.lat],[c.lng,c.lat])>0.5;
+    pressed.lng=c.lng;pressed.lat=c.lat;
+    if(moved){if(isCoordName(pressed.name))pressed.name=coordName(pressed);pressed.sub=''}
+    showSheet();if(moved)reverseInto(pressed);
+  }else showSheet();
+}
+$('#shAdj').onclick=startAdjust;
+$('#adjOk').onclick=()=>endAdjust(true);
+$('#adjCancel').onclick=()=>endAdjust(false);
+map.on('contextmenu',e=>{if(!adj)openPlace(e.lngLat)});
+map.on('touchstart',e=>{if(adj||e.originalEvent.touches.length>1)return;pressT=setTimeout(()=>openPlace(e.lngLat),650)});
 ['touchend','touchmove','dragstart','zoomstart'].forEach(ev=>map.on(ev,()=>clearTimeout(pressT)));
-$('#shGo').onclick=()=>setDest({lng:pressed.lng,lat:pressed.lat,name:curName(),sub:pressed.sub});
+$('#shGo').onclick=()=>{syncEdits();setDest({lng:pressed.lng,lat:pressed.lat,name:pressed.name,sub:pressed.sub})};
 $('#shClose').onclick=()=>$('#sheet').classList.add('hidden');
 $('#shFav').onclick=()=>{
-  const name=curName();
-  if(pressed.id){pressed.name=name;toast('อัปเดตชื่อแล้ว')}
-  else{favs.push({id:'p'+Date.now(),name,sub:pressed.sub||'',lng:pressed.lng,lat:pressed.lat});toast('📌 ปักหมุดแล้ว')}
+  syncEdits();
+  const data={name:pressed.name,note:pressed.note||'',cat:pressed.cat||'other',sub:pressed.sub||'',lng:pressed.lng,lat:pressed.lat};
+  if(pressed.id){const f=favs.find(x=>x.id===pressed.id);if(f)Object.assign(f,data);toast('อัปเดตหมุดแล้ว')}
+  else{favs.push({id:'p'+Date.now(),...data,t:Date.now()});toast('📌 ปักหมุดแล้ว')}
   LS.set('favs',favs);renderPins();renderPlaces();$('#sheet').classList.add('hidden');
 };
 $('#shDel').onclick=()=>{
@@ -506,7 +573,7 @@ $('#fPlaces').onclick=()=>{renderPlaces();$('#sheet').classList.add('hidden');$(
 $('#plClose').onclick=()=>$('#placesPanel').classList.add('hidden');
 $('#plHere').onclick=()=>{
   if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}
-  pressed={lng:me.lng,lat:me.lat,name:'ตำแหน่งของฉัน '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),sub:''};showSheet();
+  pressed={lng:me.lng,lat:me.lat,name:'ตำแหน่งของฉัน '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),sub:'',cat:'other',note:''};showSheet();reverseInto(pressed);
 };
 renderPins();
 
@@ -518,7 +585,7 @@ function buildGpx(){
   const pts=rt.coords.map(c=>`<trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}"/>`).join('');
   return gpxWrap(title,`<wpt lat="${dest.lat}" lon="${dest.lng}"><name>${esc(nm)}</name></wpt><trk><name>${esc(title)}</name><desc>${(rt.distance/1000).toFixed(1)} km, ${Math.round(rt.duration/60)} min</desc><trkseg>${pts}</trkseg></trk>`);
 }
-const buildPlacesGpx=()=>gpxWrap('สถานที่ที่บันทึกไว้',favs.map(f=>`<wpt lat="${f.lat}" lon="${f.lng}"><name>${esc(f.name)}</name>${f.sub?`<desc>${esc(f.sub)}</desc>`:''}</wpt>`).join(''));
+const buildPlacesGpx=()=>gpxWrap('สถานที่ที่บันทึกไว้',favs.map(f=>{const d=[f.note,f.sub].filter(Boolean).join(' — ');return `<wpt lat="${f.lat}" lon="${f.lng}"><name>${esc(f.name)}</name>${d?`<desc>${esc(d)}</desc>`:''}<type>${esc((CAT[f.cat]||CAT.other).l)}</type></wpt>`}).join(''));
 const stamp=()=>new Date().toISOString().slice(0,16).replace(/[-:T]/g,'').replace(/^(\d{8})/,'$1-');
 const asciiJson=o=>JSON.stringify(o).replace(/[\u007f-￿]/g,c=>'\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4));
 const nativeApp=()=>{const C=window.Capacitor;return !!(C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins&&C.Plugins.Filesystem&&C.Plugins.Share)};
