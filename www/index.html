@@ -73,6 +73,7 @@ button{font:inherit;cursor:pointer;border:0}
 
 <div class="fabs">
   <button id="fLoc" title="ตำแหน่งฉัน">🎯</button>
+  <button id="fPlaces" title="สถานที่ที่บันทึกไว้">📍</button>
   <button id="fCompass" title="เหนือขึ้นบน">🧭</button>
   <button id="fTheme" title="โหมดกลางวัน/กลางคืน">🌓</button>
   <button id="fVoice" class="on" title="เสียงนำทาง">🔊</button>
@@ -108,8 +109,16 @@ button{font:inherit;cursor:pointer;border:0}
 </div>
 
 <div id="sheet" class="panel card hidden">
-  <div id="sheetName" style="font-weight:600;margin-bottom:10px">…</div>
-  <div class="row"><button id="shGo" class="btn">ไปที่นี่</button><button id="shFav" class="btn sec">⭐</button><button id="shCam" class="btn sec">📷+</button><button id="shClose" class="btn sec">✕</button></div>
+  <input id="sheetEdit" placeholder="ตั้งชื่อสถานที่" autocomplete="off" style="width:100%;padding:10px;border-radius:10px;border:1px solid #888;background:transparent;color:var(--fg);font-size:16px;font-weight:600">
+  <div id="sheetName" style="color:var(--mut);font-size:13px;margin:6px 0 10px"></div>
+  <div class="row"><button id="shGo" class="btn">ไปที่นี่</button><button id="shFav" class="btn sec">📌 บันทึก</button><button id="shCam" class="btn sec" title="เพิ่มกล้องจับความเร็ว">📷+</button><button id="shDel" class="btn sec hidden" title="ลบหมุด">🗑</button><button id="shClose" class="btn sec">✕</button></div>
+</div>
+
+<div id="placesPanel" class="panel card hidden" style="z-index:8;max-height:65vh;display:flex;flex-direction:column">
+  <div style="font-weight:600;margin-bottom:8px">📍 สถานที่ที่บันทึกไว้ (<span id="plCount">0</span>)</div>
+  <div id="plList" style="overflow:auto;flex:1"></div>
+  <div class="row" style="margin-top:10px"><button id="plHere" class="btn">📌 ปักหมุดตำแหน่งปัจจุบัน</button><button id="plClose" class="btn sec">✕</button></div>
+  <div class="row" style="margin-top:8px"><button id="plShare" class="btn sec" style="flex:1">แชร์ GPX</button><button id="plDbx" class="btn sec" style="flex:1">อัปโหลด Dropbox</button></div>
 </div>
 
 <div id="hud" class="hidden"><div class="a" id="hA">↑</div><div class="d" id="hD">—</div><div class="s" id="hS">0</div></div>
@@ -376,57 +385,112 @@ $('#goBtn').onclick=()=>startNav(false);
 $('#simBtn').onclick=()=>startNav(true);
 $('#endBtn').onclick=endNav;
 
-/* ---------- long-press place sheet ---------- */
-let pressed=null,pressT;
-async function openPlace(ll){
-  pressed={lng:ll.lng,lat:ll.lat,name:`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`};
-  $('#sheetName').textContent=pressed.name;$('#sheet').classList.remove('hidden');
-  try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${ll.lat}&lon=${ll.lng}`)).json();
-    if(j.display_name){pressed.name=j.name||j.display_name.split(',')[0];pressed.sub=j.display_name;$('#sheetName').textContent=j.display_name}}catch{}
+/* ---------- long-press place sheet + saved pins ---------- */
+let pressed=null,pressT,pinMarkers=[];
+favs.forEach((f,i)=>{if(!f.id)f.id='p'+Date.now()+i});LS.set('favs',favs);
+function renderPins(){
+  pinMarkers.forEach(m=>m.remove());pinMarkers=[];
+  for(const f of favs){
+    const el=document.createElement('div');el.textContent='📍';el.title=f.name;
+    el.style.cssText='font-size:30px;line-height:1;cursor:pointer;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))';
+    el.addEventListener('click',e=>{e.stopPropagation();openSaved(f)});
+    pinMarkers.push(new maplibregl.Marker({element:el,anchor:'bottom'}).setLngLat([f.lng,f.lat]).addTo(map));
+  }
 }
+function renderPlaces(){
+  $('#plCount').textContent=favs.length;const box=$('#plList');box.innerHTML='';
+  if(!favs.length){box.innerHTML='<div style="color:var(--mut);padding:10px 0">ยังไม่มีหมุด — กดค้างบนแผนที่เพื่อปักหมุด</div>';return}
+  for(const f of favs){
+    const d=document.createElement('div');d.style.cssText='padding:10px 4px;border-top:1px solid rgba(128,128,128,.25);cursor:pointer';
+    d.innerHTML='📍 <b></b><small style="display:block;color:var(--mut)"></small>';
+    d.querySelector('b').textContent=f.name;d.querySelector('small').textContent=f.sub||'';
+    d.onclick=()=>{map.flyTo({center:[f.lng,f.lat],zoom:Math.max(map.getZoom(),15)});openSaved(f)};
+    box.appendChild(d);
+  }
+}
+function showSheet(){
+  const saved=!!pressed.id;
+  $('#sheetEdit').value=pressed.name;$('#sheetName').textContent=pressed.sub||'';
+  $('#shFav').textContent=saved?'💾 เก็บชื่อ':'📌 บันทึก';
+  $('#shDel').classList.toggle('hidden',!saved);$('#shCam').classList.toggle('hidden',saved);
+  $('#placesPanel').classList.add('hidden');$('#sheet').classList.remove('hidden');
+}
+async function openPlace(ll){
+  const mine=pressed={lng:ll.lng,lat:ll.lat,name:`${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`,sub:''};showSheet();
+  const def=mine.name;
+  try{const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${ll.lat}&lon=${ll.lng}`)).json();
+    if(j.display_name&&pressed===mine){
+      mine.name=j.name||j.display_name.split(',')[0];mine.sub=j.display_name;
+      if($('#sheetEdit').value===def)$('#sheetEdit').value=mine.name;
+      $('#sheetName').textContent=mine.sub;
+    }}catch{}
+}
+function openSaved(f){pressed=f;showSheet()}
+const curName=()=>$('#sheetEdit').value.trim()||pressed.name;
 map.on('contextmenu',e=>openPlace(e.lngLat));
 map.on('touchstart',e=>{if(e.originalEvent.touches.length>1)return;pressT=setTimeout(()=>openPlace(e.lngLat),650)});
 ['touchend','touchmove','dragstart','zoomstart'].forEach(ev=>map.on(ev,()=>clearTimeout(pressT)));
-$('#shGo').onclick=()=>setDest(pressed);
+$('#shGo').onclick=()=>setDest({lng:pressed.lng,lat:pressed.lat,name:curName(),sub:pressed.sub});
 $('#shClose').onclick=()=>$('#sheet').classList.add('hidden');
-$('#shFav').onclick=()=>{favs.push(pressed);LS.set('favs',favs);toast('บันทึกที่โปรดแล้ว ⭐');$('#sheet').classList.add('hidden')};
+$('#shFav').onclick=()=>{
+  const name=curName();
+  if(pressed.id){pressed.name=name;toast('อัปเดตชื่อแล้ว')}
+  else{favs.push({id:'p'+Date.now(),name,sub:pressed.sub||'',lng:pressed.lng,lat:pressed.lat});toast('📌 ปักหมุดแล้ว')}
+  LS.set('favs',favs);renderPins();renderPlaces();$('#sheet').classList.add('hidden');
+};
+$('#shDel').onclick=()=>{
+  if(!confirm('ลบหมุด "'+pressed.name+'" ?'))return;
+  favs=favs.filter(f=>f.id!==pressed.id);LS.set('favs',favs);renderPins();renderPlaces();$('#sheet').classList.add('hidden');toast('ลบหมุดแล้ว');
+};
 $('#shCam').onclick=()=>{userCams.push({id:'u'+Date.now(),lng:pressed.lng,lat:pressed.lat});LS.set('cams',userCams);toast('เพิ่มจุดกล้องจับความเร็วแล้ว 📷');$('#sheet').classList.add('hidden')};
+$('#fPlaces').onclick=()=>{renderPlaces();$('#sheet').classList.add('hidden');$('#placesPanel').classList.toggle('hidden')};
+$('#plClose').onclick=()=>$('#placesPanel').classList.add('hidden');
+$('#plHere').onclick=()=>{
+  if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}
+  pressed={lng:me.lng,lat:me.lat,name:'ตำแหน่งของฉัน '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),sub:''};showSheet();
+};
+renderPins();
 
-/* ---------- save route (GPX / Dropbox) ---------- */
+/* ---------- export (GPX / Dropbox) ---------- */
 const esc=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
+const gpxWrap=(name,body)=>`<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="ทางไป" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${esc(name)}</name><time>${new Date().toISOString()}</time></metadata>${body}</gpx>`;
 function buildGpx(){
-  const rt=routes[selIdx],nm=(dest&&dest.name)||'ปลายทาง',title=esc('ไป '+nm);
+  const rt=routes[selIdx],nm=(dest&&dest.name)||'ปลายทาง',title='ไป '+nm;
   const pts=rt.coords.map(c=>`<trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}"/>`).join('');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="ทางไป" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${title}</name><time>${new Date().toISOString()}</time></metadata><wpt lat="${dest.lat}" lon="${dest.lng}"><name>${esc(nm)}</name></wpt><trk><name>${title}</name><desc>${(rt.distance/1000).toFixed(1)} km, ${Math.round(rt.duration/60)} min</desc><trkseg>${pts}</trkseg></trk></gpx>`;
+  return gpxWrap(title,`<wpt lat="${dest.lat}" lon="${dest.lng}"><name>${esc(nm)}</name></wpt><trk><name>${esc(title)}</name><desc>${(rt.distance/1000).toFixed(1)} km, ${Math.round(rt.duration/60)} min</desc><trkseg>${pts}</trkseg></trk>`);
 }
-const gpxName=()=>'route-'+new Date().toISOString().slice(0,16).replace(/[-:T]/g,'').replace(/^(\d{8})/,'$1-')+'.gpx';
+const buildPlacesGpx=()=>gpxWrap('สถานที่ที่บันทึกไว้',favs.map(f=>`<wpt lat="${f.lat}" lon="${f.lng}"><name>${esc(f.name)}</name>${f.sub?`<desc>${esc(f.sub)}</desc>`:''}</wpt>`).join(''));
+const stamp=()=>new Date().toISOString().slice(0,16).replace(/[-:T]/g,'').replace(/^(\d{8})/,'$1-');
 const asciiJson=o=>JSON.stringify(o).replace(/[\u007f-￿]/g,c=>'\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4));
-$('#saveBtn').onclick=()=>{if(!routes.length||!dest)return;$('#dbxTok').value=LS.get('dbx','');$('#saveSheet').classList.remove('hidden')};
-$('#svClose').onclick=()=>$('#saveSheet').classList.add('hidden');
-$('#svShare').onclick=async()=>{
-  const gpx=buildGpx(),name=gpxName();
+async function shareGpx(gpx,name){
   try{
     for(const type of['application/gpx+xml','text/xml','text/plain']){
       const f=new File([gpx],name,{type});
-      if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'เส้นทาง'});return}
+      if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return}
     }
-    toast('เครื่องนี้ไม่รองรับการแชร์ไฟล์ — ใช้ "อัปโหลดขึ้น Dropbox ตรงๆ" แทน',4500);
+    toast('เครื่องนี้ไม่รองรับการแชร์ไฟล์ — ใช้ "อัปโหลด Dropbox" แทน',4500);
   }catch(e){if(e.name!=='AbortError')toast('แชร์ไม่สำเร็จ: '+e.message)}
-};
-$('#svDl').onclick=()=>{
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buildGpx()],{type:'application/gpx+xml'}));a.download=gpxName();document.body.appendChild(a);a.click();a.remove();
-};
-$('#svDbx').onclick=async()=>{
-  const tok=$('#dbxTok').value.trim()||LS.get('dbx','');
-  if(!tok){toast('ใส่ Dropbox token ก่อน (เมนูตั้งค่าด้านล่าง)',4000);$('#saveSheet details').open=true;return}
-  LS.set('dbx',tok);const name=gpxName();
+}
+async function dbxUpload(gpx,name,tokInput){
+  const tok=(tokInput&&tokInput.value.trim())||LS.get('dbx','');
+  if(!tok){toast('ใส่ Dropbox token ก่อน (ในหน้าบันทึกเส้นทาง → ตั้งค่า token)',4500);return false}
+  LS.set('dbx',tok);
   try{
-    const r=await fetch('https://content.dropboxapi.com/2/files/upload',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream','Dropbox-API-Arg':asciiJson({path:'/'+name,mode:'add',autorename:true})},body:new Blob([buildGpx()])});
-    if(r.ok){toast('อัปโหลดขึ้น Dropbox แล้ว ✅ '+name,4500);$('#saveSheet').classList.add('hidden')}
-    else if(r.status===401)toast('token หมดอายุหรือไม่ถูกต้อง — สร้างใหม่แล้ววางอีกครั้ง',5000);
-    else toast('Dropbox ตอบกลับ '+r.status,4000);
+    const r=await fetch('https://content.dropboxapi.com/2/files/upload',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream','Dropbox-API-Arg':asciiJson({path:'/'+name,mode:'add',autorename:true})},body:new Blob([gpx])});
+    if(r.ok){toast('อัปโหลดขึ้น Dropbox แล้ว ✅ '+name,4500);return true}
+    toast(r.status===401?'token หมดอายุหรือไม่ถูกต้อง — สร้างใหม่แล้ววางอีกครั้ง':'Dropbox ตอบกลับ '+r.status,5000);
   }catch(e){toast('อัปโหลดไม่สำเร็จ: '+e.message,4000)}
+  return false;
+}
+$('#saveBtn').onclick=()=>{if(!routes.length||!dest)return;$('#dbxTok').value=LS.get('dbx','');$('#saveSheet').classList.remove('hidden')};
+$('#svClose').onclick=()=>$('#saveSheet').classList.add('hidden');
+$('#svShare').onclick=()=>shareGpx(buildGpx(),'route-'+stamp()+'.gpx');
+$('#svDl').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buildGpx()],{type:'application/gpx+xml'}));a.download='route-'+stamp()+'.gpx';document.body.appendChild(a);a.click();a.remove();
 };
+$('#svDbx').onclick=async()=>{if(await dbxUpload(buildGpx(),'route-'+stamp()+'.gpx',$('#dbxTok')))$('#saveSheet').classList.add('hidden')};
+$('#plShare').onclick=()=>{if(!favs.length){toast('ยังไม่มีหมุด');return}shareGpx(buildPlacesGpx(),'places-'+stamp()+'.gpx')};
+$('#plDbx').onclick=()=>{if(!favs.length){toast('ยังไม่มีหมุด');return}dbxUpload(buildPlacesGpx(),'places-'+stamp()+'.gpx')};
 
 /* ---------- buttons ---------- */
 $('#fLoc').onclick=()=>{if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}follow=true;$('#fLoc').classList.add('on');map.easeTo({center:[me.lng,me.lat],zoom:Math.max(map.getZoom(),15),duration:600})};
