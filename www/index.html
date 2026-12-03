@@ -208,7 +208,7 @@ const MAPS={
   sat:{label:'ดาวเทียม + ถนน + ชื่อสถานที่',night:true,style:()=>rasterStyle([ESRI+'World_Imagery/MapServer/tile/{z}/{y}/{x}',ESRI+'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',ESRI+'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],'Imagery © Esri, Maxar, Earthstar Geographics',19)},
   topo:{label:'ภูมิประเทศ (เส้นชั้นความสูง)',style:()=>rasterStyle([['a','b','c'].map(s=>`https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`)],'© OpenTopoMap (CC-BY-SA), © OpenStreetMap contributors',17)}
 };
-let mapPick=LS.get('mapPick','auto'),show3d=LS.get('b3d',true);
+let mapPick=LS.get('mapPick','auto'),show3d=LS.get('b3d',true),showHill=LS.get('hill',false),showTerr=LS.get('terr',false);
 function resolveMap(){
   let k=mapPick;if(!MAPS[k])k='auto';
   if(k==='auto'){const hr=new Date().getHours();k=(hr>=18||hr<6)?'dark':'liberty'}
@@ -234,7 +234,17 @@ function add3d(){
   const first=map.getStyle().layers.find(l=>l.type==='symbol');
   try{map.addLayer({id:'b3d',type:'fill-extrusion',source:vk,'source-layer':'building',minzoom:15,paint:{'fill-extrusion-color':document.body.classList.contains('night')?'#3a4050':'#d8d3ca','fill-extrusion-height':['coalesce',['get','render_height'],6],'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':0.85}},first&&first.id)}catch{}
 }
-map.on('style.load',()=>{ensureLayers();add3d()});
+function addDem(){
+  if(!showHill&&!showTerr)return;
+  if(!map.getSource('dem'))map.addSource('dem',{type:'raster-dem',tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],encoding:'terrarium',tileSize:256,maxzoom:15,attribution:'Terrain: Mapzen / AWS Open Data'});
+  const st=map.getStyle(),vector=Object.values(st.sources).some(s=>s.type==='vector'),nt=document.body.classList.contains('night');
+  if(showHill&&vector&&!map.getLayer('hill')){
+    const first=st.layers.find(l=>l.type==='symbol');
+    try{map.addLayer({id:'hill',type:'hillshade',source:'dem',paint:{'hillshade-exaggeration':0.4,'hillshade-shadow-color':nt?'#000000':'#3b3b3b','hillshade-highlight-color':nt?'#4a4f5c':'#ffffff'}},first&&first.id)}catch{}
+  }
+  if(showTerr){try{map.setTerrain({source:'dem',exaggeration:1.3})}catch{}}
+}
+map.on('style.load',()=>{ensureLayers();add3d();addDem()});
 map.on('click','route-alt',e=>{const i=e.features[0].properties.i;selectRoute(+i)});
 function drawRoutes(){
   lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:r.geometry}))};
@@ -556,6 +566,9 @@ function renderLayerMenu(){
   const c=l.querySelector('input');c.checked=show3d;
   c.onchange=()=>{show3d=c.checked;LS.set('b3d',show3d);if(show3d)add3d();else if(map.getLayer('b3d'))map.removeLayer('b3d')};
   box.appendChild(l);
+  const mk=(txt,val,fn)=>{const x=document.createElement('label');x.style.cssText='display:flex;gap:8px;align-items:center;margin-top:8px;font-size:15px';x.innerHTML='<input type="checkbox"> '+txt;const i=x.querySelector('input');i.checked=val;i.onchange=()=>fn(i.checked);box.appendChild(x)};
+  mk('เงาภูเขา (hillshade)',showHill,v=>{showHill=v;LS.set('hill',v);if(v)addDem();else if(map.getLayer('hill'))map.removeLayer('hill')});
+  mk('ภูมิประเทศ 3D (เอียงแผนที่เพื่อดู)',showTerr,v=>{showTerr=v;LS.set('terr',v);if(v)addDem();else{try{map.setTerrain(null)}catch{}}});
 }
 $('#fTheme').onclick=()=>{renderLayerMenu();$('#layerMenu').classList.toggle('hidden')};
 map.on('click',()=>$('#layerMenu').classList.add('hidden'));
