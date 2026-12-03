@@ -84,7 +84,18 @@ button{font:inherit;cursor:pointer;border:0}
 
 <div id="routePanel" class="panel card hidden">
   <div id="chips" class="chips"></div>
-  <div class="row"><button id="goBtn" class="btn">▶ เริ่มนำทาง</button><button id="simBtn" class="btn sec">🎮 จำลอง</button><button id="cancelBtn" class="btn sec">✕</button></div>
+  <div class="row"><button id="goBtn" class="btn">▶ เริ่มนำทาง</button><button id="simBtn" class="btn sec">🎮 จำลอง</button><button id="saveBtn" class="btn sec" title="บันทึกเส้นทาง">💾</button><button id="cancelBtn" class="btn sec">✕</button></div>
+</div>
+
+<div id="saveSheet" class="panel card hidden" style="z-index:8">
+  <div style="font-weight:600;margin-bottom:10px">💾 บันทึกเส้นทางเป็นไฟล์ GPX</div>
+  <div class="row"><button id="svShare" class="btn">แชร์ / บันทึก (เลือก Dropbox)</button></div>
+  <div class="row" style="margin-top:8px"><button id="svDbx" class="btn">อัปโหลดขึ้น Dropbox ตรงๆ</button></div>
+  <div class="row" style="margin-top:8px"><button id="svDl" class="btn sec" style="flex:1">ดาวน์โหลดไฟล์</button><button id="svClose" class="btn sec">✕</button></div>
+  <details style="margin-top:10px"><summary>ตั้งค่า Dropbox token (สำหรับอัปโหลดตรง)</summary>
+    <input id="dbxTok" placeholder="วาง access token" autocomplete="off" style="width:100%;padding:10px;margin-top:6px;border-radius:8px;border:1px solid #888;background:transparent;color:var(--fg)">
+    <small style="color:var(--mut);display:block;margin-top:4px">สร้างที่ dropbox.com/developers/apps → Scoped access → App folder → ติ๊ก files.content.write → Generate access token (หมดอายุประมาณ 4 ชม.) ไฟล์จะอยู่ในโฟลเดอร์ Apps/ชื่อแอปของคุณ</small>
+  </details>
 </div>
 
 <div id="navPanel" class="panel card hidden">
@@ -380,6 +391,42 @@ $('#shGo').onclick=()=>setDest(pressed);
 $('#shClose').onclick=()=>$('#sheet').classList.add('hidden');
 $('#shFav').onclick=()=>{favs.push(pressed);LS.set('favs',favs);toast('บันทึกที่โปรดแล้ว ⭐');$('#sheet').classList.add('hidden')};
 $('#shCam').onclick=()=>{userCams.push({id:'u'+Date.now(),lng:pressed.lng,lat:pressed.lat});LS.set('cams',userCams);toast('เพิ่มจุดกล้องจับความเร็วแล้ว 📷');$('#sheet').classList.add('hidden')};
+
+/* ---------- save route (GPX / Dropbox) ---------- */
+const esc=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
+function buildGpx(){
+  const rt=routes[selIdx],nm=(dest&&dest.name)||'ปลายทาง',title=esc('ไป '+nm);
+  const pts=rt.coords.map(c=>`<trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}"/>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="ทางไป" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>${title}</name><time>${new Date().toISOString()}</time></metadata><wpt lat="${dest.lat}" lon="${dest.lng}"><name>${esc(nm)}</name></wpt><trk><name>${title}</name><desc>${(rt.distance/1000).toFixed(1)} km, ${Math.round(rt.duration/60)} min</desc><trkseg>${pts}</trkseg></trk></gpx>`;
+}
+const gpxName=()=>'route-'+new Date().toISOString().slice(0,16).replace(/[-:T]/g,'').replace(/^(\d{8})/,'$1-')+'.gpx';
+const asciiJson=o=>JSON.stringify(o).replace(/[\u007f-￿]/g,c=>'\\u'+('0000'+c.charCodeAt(0).toString(16)).slice(-4));
+$('#saveBtn').onclick=()=>{if(!routes.length||!dest)return;$('#dbxTok').value=LS.get('dbx','');$('#saveSheet').classList.remove('hidden')};
+$('#svClose').onclick=()=>$('#saveSheet').classList.add('hidden');
+$('#svShare').onclick=async()=>{
+  const gpx=buildGpx(),name=gpxName();
+  try{
+    for(const type of['application/gpx+xml','text/xml','text/plain']){
+      const f=new File([gpx],name,{type});
+      if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'เส้นทาง'});return}
+    }
+    toast('เครื่องนี้ไม่รองรับการแชร์ไฟล์ — ใช้ "อัปโหลดขึ้น Dropbox ตรงๆ" แทน',4500);
+  }catch(e){if(e.name!=='AbortError')toast('แชร์ไม่สำเร็จ: '+e.message)}
+};
+$('#svDl').onclick=()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buildGpx()],{type:'application/gpx+xml'}));a.download=gpxName();document.body.appendChild(a);a.click();a.remove();
+};
+$('#svDbx').onclick=async()=>{
+  const tok=$('#dbxTok').value.trim()||LS.get('dbx','');
+  if(!tok){toast('ใส่ Dropbox token ก่อน (เมนูตั้งค่าด้านล่าง)',4000);$('#saveSheet details').open=true;return}
+  LS.set('dbx',tok);const name=gpxName();
+  try{
+    const r=await fetch('https://content.dropboxapi.com/2/files/upload',{method:'POST',headers:{Authorization:'Bearer '+tok,'Content-Type':'application/octet-stream','Dropbox-API-Arg':asciiJson({path:'/'+name,mode:'add',autorename:true})},body:new Blob([buildGpx()])});
+    if(r.ok){toast('อัปโหลดขึ้น Dropbox แล้ว ✅ '+name,4500);$('#saveSheet').classList.add('hidden')}
+    else if(r.status===401)toast('token หมดอายุหรือไม่ถูกต้อง — สร้างใหม่แล้ววางอีกครั้ง',5000);
+    else toast('Dropbox ตอบกลับ '+r.status,4000);
+  }catch(e){toast('อัปโหลดไม่สำเร็จ: '+e.message,4000)}
+};
 
 /* ---------- buttons ---------- */
 $('#fLoc').onclick=()=>{if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}follow=true;$('#fLoc').classList.add('on');map.easeTo({center:[me.lng,me.lat],zoom:Math.max(map.getZoom(),15),duration:600})};
