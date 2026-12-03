@@ -77,7 +77,7 @@ button{font:inherit;cursor:pointer;border:0}
   <button id="fLoc" title="ตำแหน่งฉัน">🎯</button>
   <button id="fPlaces" title="สถานที่ที่บันทึกไว้">📍</button>
   <button id="fCompass" title="เหนือขึ้นบน">🧭</button>
-  <button id="fTheme" title="โหมดกลางวัน/กลางคืน">🌓</button>
+  <button id="fTheme" title="ชนิดแผนที่">🗺️</button>
   <button id="fVoice" class="on" title="เสียงนำทาง">🔊</button>
   <button id="fHud" class="hidden" title="HUD">🚘</button>
   <button id="fOff" title="ดาวน์โหลดแผนที่ออฟไลน์">⬇️</button>
@@ -125,6 +125,7 @@ button{font:inherit;cursor:pointer;border:0}
 
 <div id="hud" class="hidden"><div class="a" id="hA">↑</div><div class="d" id="hD">—</div><div class="s" id="hS">0</div></div>
 <button id="hudClose" class="hidden">ปิด HUD</button>
+<div id="layerMenu" class="card hidden" style="position:absolute;right:66px;top:50%;transform:translateY(-50%);z-index:9;padding:10px;min-width:230px"></div>
 <div id="toast" class="hidden"></div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -196,10 +197,26 @@ function pointAt(rt,m){
 }
 
 /* ---------- map ---------- */
-const STYLE={day:'https://tiles.openfreemap.org/styles/liberty',night:'https://tiles.openfreemap.org/styles/dark'};
-let night=LS.get('night',(h=>h>=18||h<6)(new Date().getHours()));
-document.body.classList.toggle('night',night);
-const map=new maplibregl.Map({container:'map',style:night?STYLE.night:STYLE.day,center:[100.5018,13.7563],zoom:11,maxBounds:[[94,3],[108,22.5]],attributionControl:{compact:true}});
+const OFM='https://tiles.openfreemap.org/styles/';
+const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
+const rasterStyle=(tiles,attribution,maxzoom)=>({version:8,sources:Object.fromEntries(tiles.map((t,i)=>['r'+i,{type:'raster',tiles:Array.isArray(t)?t:[t],tileSize:256,maxzoom,attribution:i===0?attribution:''}])),layers:tiles.map((_,i)=>({id:'r'+i,type:'raster',source:'r'+i}))});
+const MAPS={
+  auto:{label:'อัตโนมัติ (กลางวัน/กลางคืน)'},
+  liberty:{label:'แผนที่ถนน (ละเอียด)',style:OFM+'liberty'},
+  bright:{label:'แผนที่สว่าง',style:OFM+'bright'},
+  dark:{label:'โหมดมืด',style:OFM+'dark',night:true},
+  sat:{label:'ดาวเทียม + ถนน + ชื่อสถานที่',night:true,style:()=>rasterStyle([ESRI+'World_Imagery/MapServer/tile/{z}/{y}/{x}',ESRI+'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',ESRI+'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'],'Imagery © Esri, Maxar, Earthstar Geographics',19)},
+  topo:{label:'ภูมิประเทศ (เส้นชั้นความสูง)',style:()=>rasterStyle([['a','b','c'].map(s=>`https://${s}.tile.opentopomap.org/{z}/{x}/{y}.png`)],'© OpenTopoMap (CC-BY-SA), © OpenStreetMap contributors',17)}
+};
+let mapPick=LS.get('mapPick','auto'),show3d=LS.get('b3d',true);
+function resolveMap(){
+  let k=mapPick;if(!MAPS[k])k='auto';
+  if(k==='auto'){const hr=new Date().getHours();k=(hr>=18||hr<6)?'dark':'liberty'}
+  const m=MAPS[k];return{k,night:!!m.night,style:typeof m.style==='function'?m.style():m.style};
+}
+const initMap=resolveMap();
+document.body.classList.toggle('night',initMap.night);
+const map=new maplibregl.Map({container:'map',style:initMap.style,center:[100.5018,13.7563],zoom:11,maxBounds:[[94,3],[108,22.5]],attributionControl:{compact:true}});
 map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-right');
 
 let routes=[],selIdx=0,dest=null,lastFC={type:'FeatureCollection',features:[]};
@@ -210,7 +227,14 @@ function ensureLayers(){
   add('route-casing',['==',['get','sel'],1],'#0b4db5',11);
   add('route-main',['==',['get','sel'],1],'#4285f4',7);
 }
-map.on('style.load',ensureLayers);
+function add3d(){
+  if(!show3d||map.getLayer('b3d'))return;
+  const srcs=map.getStyle().sources,vk=Object.keys(srcs).find(k=>srcs[k].type==='vector');
+  if(!vk)return;
+  const first=map.getStyle().layers.find(l=>l.type==='symbol');
+  try{map.addLayer({id:'b3d',type:'fill-extrusion',source:vk,'source-layer':'building',minzoom:15,paint:{'fill-extrusion-color':document.body.classList.contains('night')?'#3a4050':'#d8d3ca','fill-extrusion-height':['coalesce',['get','render_height'],6],'fill-extrusion-base':['coalesce',['get','render_min_height'],0],'fill-extrusion-opacity':0.85}},first&&first.id)}catch{}
+}
+map.on('style.load',()=>{ensureLayers();add3d()});
 map.on('click','route-alt',e=>{const i=e.features[0].properties.i;selectRoute(+i)});
 function drawRoutes(){
   lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:r.geometry}))};
@@ -520,7 +544,21 @@ $('#plDbx').onclick=()=>{if(!favs.length){toast('ยังไม่มีหม�
 /* ---------- buttons ---------- */
 $('#fLoc').onclick=()=>{if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}follow=true;$('#fLoc').classList.add('on');map.easeTo({center:[me.lng,me.lat],zoom:Math.max(map.getZoom(),15),duration:600})};
 $('#fCompass').onclick=()=>{follow=false;$('#fLoc').classList.remove('on');map.easeTo({bearing:0,pitch:0,padding:{top:0}})};
-$('#fTheme').onclick=()=>{night=!night;LS.set('night',night);document.body.classList.toggle('night',night);map.setStyle(night?STYLE.night:STYLE.day)};
+function applyMap(){const r=resolveMap();document.body.classList.toggle('night',r.night);map.setStyle(r.style)}
+function renderLayerMenu(){
+  const box=$('#layerMenu');box.innerHTML='';
+  for(const [k,m] of Object.entries(MAPS)){
+    const b=document.createElement('button');b.className='chip'+(k===mapPick?' sel':'');b.style.cssText='display:block;width:100%;text-align:left;margin:4px 0';b.textContent=m.label;
+    b.onclick=()=>{mapPick=k;LS.set('mapPick',k);applyMap();renderLayerMenu()};box.appendChild(b);
+  }
+  const l=document.createElement('label');l.style.cssText='display:flex;gap:8px;align-items:center;margin-top:8px;font-size:15px';
+  l.innerHTML='<input type="checkbox"> อาคาร 3D (ซูม 15+ แล้วเอียงแผนที่)';
+  const c=l.querySelector('input');c.checked=show3d;
+  c.onchange=()=>{show3d=c.checked;LS.set('b3d',show3d);if(show3d)add3d();else if(map.getLayer('b3d'))map.removeLayer('b3d')};
+  box.appendChild(l);
+}
+$('#fTheme').onclick=()=>{renderLayerMenu();$('#layerMenu').classList.toggle('hidden')};
+map.on('click',()=>$('#layerMenu').classList.add('hidden'));
 $('#fVoice').onclick=e=>{voiceOn=!voiceOn;e.currentTarget.classList.toggle('on',voiceOn);e.currentTarget.textContent=voiceOn?'🔊':'🔇'};
 function closeHud(){$('#hud').classList.add('hidden');$('#hudClose').classList.add('hidden')}
 $('#fHud').onclick=()=>{$('#hud').classList.remove('hidden');$('#hudClose').classList.remove('hidden')};
