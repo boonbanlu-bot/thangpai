@@ -326,7 +326,7 @@ async function fetchRoutes(o,d){
   return j.routes.map(prep);
 }
 async function setDest(d){
-  dest=d;setDestMarker();$('#sheet').classList.add('hidden');
+  dest=d;setDestMarker();hideSheet();
   const o=me?{lng:me.lng,lat:me.lat}:map.getCenter();
   if(!me)toast('ยังไม่พบ GPS — ใช้กลางแผนที่เป็นจุดเริ่มต้น',4000);
   try{
@@ -474,17 +474,37 @@ let pressed=null,pressT,pinMarkers=[],curCat='other',adj=false;
 favs.forEach((f,i)=>{if(!f.id)f.id='p'+Date.now()+i;if(!CAT[f.cat])f.cat='other'});LS.set('favs',favs);
 const coordName=o=>`${o.lat.toFixed(5)}, ${o.lng.toFixed(5)}`;
 const isCoordName=s=>/^-?\d+\.\d+, -?\d+\.\d+$/.test(s);
+function hideSheet(){document.getElementById('sheet').classList.add('hidden');setPinDrag(null)}
+function setPinDrag(id){pinMarkers.forEach(m=>{try{m.setDraggable(id!=null&&m._fid===id)}catch{}})}
+async function reverseSub(f){
+  try{
+    const j=await (await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=th&lat=${f.lat}&lon=${f.lng}`)).json();
+    if(!j.display_name)return;
+    f.sub=j.display_name;LS.set('favs',favs);renderPlaces();
+    if(pressed&&pressed.id===f.id){pressed.sub=f.sub;$('#sheetName').textContent=f.sub}
+  }catch{}
+}
 function pinEl(f){
   const c=CAT[f.cat]||CAT.other,el=document.createElement('div'),pin=document.createElement('div');
   pin.className='pin';pin.style.setProperty('--pc',c.c);pin.title=f.name;
   pin.innerHTML='<span class="pe"></span><span class="pl"></span>';
   pin.querySelector('.pe').textContent=c.e;pin.querySelector('.pl').textContent=f.name;
-  pin.addEventListener('click',e=>{e.stopPropagation();if(!adj)openSaved(f)});
+  pin.addEventListener('click',e=>{e.stopPropagation();if(adj)return;const m=pinMarkers.find(x=>x._fid===f.id);if(m&&Date.now()-(m._dragT||0)<400)return;openSaved(f)});
   el.appendChild(pin);return el;
 }
 function renderPins(){
   pinMarkers.forEach(m=>m.remove());pinMarkers=[];
-  for(const f of favs)pinMarkers.push(new maplibregl.Marker({element:pinEl(f),anchor:'bottom',offset:[0,-7]}).setLngLat([f.lng,f.lat]).addTo(map));
+  for(const f of favs){
+    const m=new maplibregl.Marker({element:pinEl(f),anchor:'bottom',offset:[0,-7]}).setLngLat([f.lng,f.lat]).addTo(map);
+    m._fid=f.id;
+    m.on('dragend',()=>{
+      m._dragT=Date.now();const ll=m.getLngLat();
+      f.lng=ll.lng;f.lat=ll.lat;f.sub='';LS.set('favs',favs);
+      if(pressed&&pressed.id===f.id){pressed.lng=f.lng;pressed.lat=f.lat;pressed.sub='';$('#sheetCoord').textContent='พิกัด '+coordName(f);$('#sheetName').textContent=''}
+      renderPlaces();toast('ย้ายหมุดแล้ว',1800);reverseSub(f);
+    });
+    pinMarkers.push(m);
+  }
 }
 map.on('zoom',()=>document.body.classList.toggle('zl',map.getZoom()>=14));
 function renderPlaces(){
@@ -514,6 +534,8 @@ function showSheet(){
   $('#shFav').textContent=saved?'💾 เก็บ':'📌 บันทึก';
   $('#shDel').classList.toggle('hidden',!saved);$('#shCam').classList.toggle('hidden',saved);
   $('#placesPanel').classList.add('hidden');$('#sheet').classList.remove('hidden');
+  setPinDrag(saved?pressed.id:null);
+  if(saved)toast('ลากหมุดบนแผนที่เพื่อย้ายตำแหน่งได้',2200);
 }
 function syncEdits(){pressed.name=$('#sheetEdit').value.trim()||pressed.name;pressed.note=$('#sheetNote').value.trim();pressed.cat=curCat}
 async function reverseInto(obj){
@@ -534,7 +556,7 @@ function updAdj(){const c=map.getCenter();$('#adjCoord').textContent=`${c.lat.to
 map.on('move',()=>{if(adj)updAdj()});
 function startAdjust(){
   syncEdits();adj=true;follow=false;$('#fLoc').classList.remove('on');
-  $('#sheet').classList.add('hidden');$('#search').classList.add('hidden');
+  hideSheet();$('#search').classList.add('hidden');
   $('#cross').classList.remove('hidden');$('#adjBar').classList.remove('hidden');
   map.flyTo({center:[pressed.lng,pressed.lat],zoom:Math.max(map.getZoom(),18),padding:{top:0,bottom:0,left:0,right:0},pitch:0});
   updAdj();
@@ -556,20 +578,20 @@ map.on('contextmenu',e=>{if(!adj)openPlace(e.lngLat)});
 map.on('touchstart',e=>{if(adj||e.originalEvent.touches.length>1)return;pressT=setTimeout(()=>openPlace(e.lngLat),650)});
 ['touchend','touchmove','dragstart','zoomstart'].forEach(ev=>map.on(ev,()=>clearTimeout(pressT)));
 $('#shGo').onclick=()=>{syncEdits();setDest({lng:pressed.lng,lat:pressed.lat,name:pressed.name,sub:pressed.sub})};
-$('#shClose').onclick=()=>$('#sheet').classList.add('hidden');
+$('#shClose').onclick=()=>hideSheet();
 $('#shFav').onclick=()=>{
   syncEdits();
   const data={name:pressed.name,note:pressed.note||'',cat:pressed.cat||'other',sub:pressed.sub||'',lng:pressed.lng,lat:pressed.lat};
   if(pressed.id){const f=favs.find(x=>x.id===pressed.id);if(f)Object.assign(f,data);toast('อัปเดตหมุดแล้ว')}
   else{favs.push({id:'p'+Date.now(),...data,t:Date.now()});toast('📌 ปักหมุดแล้ว')}
-  LS.set('favs',favs);renderPins();renderPlaces();$('#sheet').classList.add('hidden');
+  LS.set('favs',favs);renderPins();renderPlaces();hideSheet();
 };
 $('#shDel').onclick=()=>{
   if(!confirm('ลบหมุด "'+pressed.name+'" ?'))return;
-  favs=favs.filter(f=>f.id!==pressed.id);LS.set('favs',favs);renderPins();renderPlaces();$('#sheet').classList.add('hidden');toast('ลบหมุดแล้ว');
+  favs=favs.filter(f=>f.id!==pressed.id);LS.set('favs',favs);renderPins();renderPlaces();hideSheet();toast('ลบหมุดแล้ว');
 };
-$('#shCam').onclick=()=>{userCams.push({id:'u'+Date.now(),lng:pressed.lng,lat:pressed.lat});LS.set('cams',userCams);toast('เพิ่มจุดกล้องจับความเร็วแล้ว 📷');$('#sheet').classList.add('hidden')};
-$('#fPlaces').onclick=()=>{renderPlaces();$('#sheet').classList.add('hidden');$('#placesPanel').classList.toggle('hidden')};
+$('#shCam').onclick=()=>{userCams.push({id:'u'+Date.now(),lng:pressed.lng,lat:pressed.lat});LS.set('cams',userCams);toast('เพิ่มจุดกล้องจับความเร็วแล้ว 📷');hideSheet()};
+$('#fPlaces').onclick=()=>{renderPlaces();hideSheet();$('#placesPanel').classList.toggle('hidden')};
 $('#plClose').onclick=()=>$('#placesPanel').classList.add('hidden');
 $('#plHere').onclick=()=>{
   if(!me){toast('ยังไม่พบตำแหน่ง GPS');return}
