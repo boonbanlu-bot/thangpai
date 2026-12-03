@@ -40,6 +40,8 @@ button{font:inherit;cursor:pointer;border:0}
 #spd b{font-size:32px;display:block;line-height:1.1}
 #spd small{color:var(--mut)}
 #spd.over{background:#d93025;color:#fff}#spd.over small{color:#fff}
+.mini{width:34px;height:34px;border-radius:50%;background:var(--card);color:var(--fg);box-shadow:var(--shadow);font-size:16px}
+#spdS{display:block;font-size:11px;line-height:1.3;max-width:160px;margin-top:2px}
 #limit{width:56px;height:56px;border-radius:50%;background:#fff;border:6px solid #d93025;color:#000;font-weight:800;font-size:22px;display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow)}
 
 .panel{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:12px 14px calc(14px + env(safe-area-inset-bottom));border-radius:18px 18px 0 0;max-width:640px;margin:auto}
@@ -81,7 +83,7 @@ button{font:inherit;cursor:pointer;border:0}
   <button id="fOff" title="ดาวน์โหลดแผนที่ออฟไลน์">⬇️</button>
 </div>
 
-<div id="speedBox" class="hidden"><div id="spd"><b id="spdN">0</b><small>กม./ชม.</small></div><div id="limit" class="hidden">—</div></div>
+<div id="speedBox" class="hidden"><div id="spd"><b id="spdN">0</b><small id="spdU">กม./ชม.</small><small id="spdS"></small></div><div id="limit" class="hidden">—</div><div style="display:flex;flex-direction:column;gap:6px"><button id="spdUnit" class="mini" title="สลับ กม./ชม. ↔ เพซ">⇄</button><button id="spdReset" class="mini" title="รีเซ็ตสถิติ">↺</button></div></div>
 
 <div id="routePanel" class="panel card hidden">
   <div id="chips" class="chips"></div>
@@ -226,7 +228,7 @@ function onPos(p){
   if(!p.hdg&&lastFix&&dist([lastFix.lng,lastFix.lat],[p.lng,p.lat])>3)p.hdg=bearing([lastFix.lng,lastFix.lat],[p.lng,p.lat]);
   if(p.spd==null&&lastFix){const dt=(p.t-lastFix.t)/1000;if(dt>0)p.spd=dist([lastFix.lng,lastFix.lat],[p.lng,p.lat])/dt}
   p.hdg=p.hdg??(lastFix?lastFix.hdg:0);p.spd=p.spd||0;
-  lastFix=p;me=p;
+  trackTrip(p);lastFix=p;me=p;showSpeed(p);
   meMarker.setLngLat([p.lng,p.lat]).setRotation(p.hdg||0);if(!meMarker._map)meMarker.addTo(map);
   if(firstFix){firstFix=false;map.flyTo({center:[p.lng,p.lat],zoom:15})}
   if(nav)navTick(p);else if(follow)map.easeTo({center:[p.lng,p.lat],duration:600});
@@ -327,14 +329,14 @@ async function startNav(sim){
   simOn=!!sim;follow=true;$('#fLoc').classList.add('on');
   $('#routePanel').classList.add('hidden');$('#navPanel').classList.remove('hidden');$('#banner').classList.remove('hidden');
   $('#speedBox').classList.remove('hidden');$('#fHud').classList.remove('hidden');
-  fetchCams(rt);limit=null;
+  fetchCams(rt);limit=null;trip={dist:0,mov:0,max:0};
   try{wake=await navigator.wakeLock?.request('screen')}catch{}
   say('เริ่มนำทาง '+instr(rt.steps[1]||rt.steps[0]));
   if(sim)runSim(rt);else if(me)navTick(me);
 }
 function endNav(){
   nav=null;clearInterval(simTimer);simOn=false;follow=false;$('#fLoc').classList.remove('on');
-  $('#navPanel').classList.add('hidden');$('#banner').classList.add('hidden');$('#speedBox').classList.add('hidden');$('#fHud').classList.add('hidden');closeHud();
+  $('#navPanel').classList.add('hidden');$('#banner').classList.add('hidden');$('#fHud').classList.add('hidden');closeHud();$('#limit').classList.add('hidden');limit=null;
   try{wake?.release()}catch{}
   map.easeTo({pitch:0,bearing:0,padding:{top:0}});clearRoute();
 }
@@ -350,7 +352,7 @@ function navTick(p){
   $('#hA').textContent=icon(st);$('#hD').textContent=dM<25?'ตอนนี้':fmtD(dM);
   const sec=rt.duration*(left/rt.distance);
   $('#nEta').textContent=clock(sec);$('#nDur').textContent=fmtT(sec);$('#nDist').textContent=fmtD(left);
-  const kmh=Math.round(p.spd*3.6);$('#spdN').textContent=kmh;$('#hS').textContent=kmh;
+  const kmh=Math.round(p.spd*3.6);showSpeed(p);
   fetchLimit(p);const lb=$('#limit');
   if(limit){lb.textContent=limit;lb.classList.remove('hidden')}else lb.classList.add('hidden');
   const over=limit&&kmh>limit+5;$('#spd').classList.toggle('over',!!over);
@@ -381,6 +383,29 @@ function runSim(rt){
   },500);
 }
 $('#spd').onclick=()=>{if(simOn){simSpeed=simSpeed>=130?30:simSpeed+20;toast(`ความเร็วจำลอง ${simSpeed} กม./ชม.`,1500)}};
+/* ---------- speed display ---------- */
+let unitPace=LS.get('pace',false),trip={dist:0,mov:0,max:0};
+function trackTrip(p){
+  if(!lastFix)return;const dt=(p.t-lastFix.t)/1000;
+  if(!(dt>=0.2&&dt<=15))return;
+  if(p.spd>0.5){trip.dist+=dist([lastFix.lng,lastFix.lat],[p.lng,p.lat]);trip.mov+=dt}
+  trip.max=Math.max(trip.max,p.spd||0);
+}
+function fmtPace(v){
+  if(!(v>0.5))return'--';const t=Math.round(1000/v);if(t>5999)return'--';
+  return Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+}
+function showSpeed(p){
+  $('#speedBox').classList.remove('hidden');
+  const v=p.spd||0,avg=trip.mov>3?trip.dist/trip.mov:0,km=(trip.dist/1000).toFixed(2);
+  let n,u,s;
+  if(unitPace){n=fmtPace(v);u='นาที/กม.';s=`เฉลี่ย ${fmtPace(avg)} · ${km} กม.`}
+  else{n=Math.round(v*3.6);u='กม./ชม.';s=`เฉลี่ย ${Math.round(avg*3.6)} · สูงสุด ${Math.round(trip.max*3.6)} · ${km} กม.`}
+  $('#spdN').textContent=n;$('#hS').textContent=n;$('#spdU').textContent=u;$('#spdS').textContent=s;
+  if(!nav)$('#spd').classList.remove('over');
+}
+$('#spdUnit').onclick=()=>{unitPace=!unitPace;LS.set('pace',unitPace);if(me)showSpeed(me)};
+$('#spdReset').onclick=()=>{trip={dist:0,mov:0,max:0};if(me)showSpeed(me);toast('รีเซ็ตสถิติแล้ว',1500)};
 $('#goBtn').onclick=()=>startNav(false);
 $('#simBtn').onclick=()=>startNav(true);
 $('#endBtn').onclick=endNav;
