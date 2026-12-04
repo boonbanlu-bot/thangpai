@@ -289,6 +289,23 @@ function drawRoutes(){
 let destMarker=null;
 function setDestMarker(){if(destMarker)destMarker.remove();destMarker=dest?new maplibregl.Marker({color:'#d93025'}).setLngLat([dest.lng,dest.lat]).addTo(map):null}
 
+/* ---------- background GPS (APK only) ---------- */
+// ใช้ปลั๊กอิน background-geolocation (foreground service + การแจ้งเตือน) ให้ GPS ทำงานต่อเมื่อปิดจอ/สลับแอประหว่างนำทาง
+let bgId=null;
+const bgPlugin=()=>{const C=window.Capacitor;return C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins?C.Plugins.BackgroundGeolocation:null};
+async function startBg(){
+  const B=bgPlugin();if(!B||bgId)return;
+  try{
+    bgId=await B.addWatcher({backgroundTitle:'ทางไป กำลังนำทาง',backgroundMessage:'GPS ทำงานเบื้องหลัง — แตะเพื่อกลับเข้าแอป',requestPermissions:true,stale:false,distanceFilter:0},(loc,err)=>{
+      if(err){if(err.code==='NOT_AUTHORIZED'&&confirm('ทางไปต้องใช้ตำแหน่งเพื่อนำทางเบื้องหลัง เปิดหน้าตั้งค่าเพื่ออนุญาตไหม?'))B.openSettings();return}
+      if(!loc||simOn)return;
+      onPos({lng:loc.longitude,lat:loc.latitude,hdg:loc.bearing,spd:loc.speed,t:loc.time||Date.now()});
+    });
+  }catch{bgId=null}
+}
+async function stopBg(){const B=bgPlugin(),id=bgId;bgId=null;if(B&&id){try{await B.removeWatcher({id})}catch{}}}
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&nav&&(!wake||wake.released)){try{wake=await navigator.wakeLock?.request('screen')}catch{}}});
+
 /* ---------- my position ---------- */
 let me=null,follow=false,firstFix=true,simOn=false,lastFix=null;
 const meEl=document.createElement('div');meEl.className='me';
@@ -304,7 +321,7 @@ function onPos(p){
   if(nav)navTick(p);else if(follow)map.easeTo({center:[p.lng,p.lat],duration:600});
 }
 if('geolocation' in navigator){
-  navigator.geolocation.watchPosition(g=>{if(simOn)return;onPos({lng:g.coords.longitude,lat:g.coords.latitude,hdg:g.coords.heading,spd:g.coords.speed,t:g.timestamp})},
+  navigator.geolocation.watchPosition(g=>{if(simOn||bgId)return;onPos({lng:g.coords.longitude,lat:g.coords.latitude,hdg:g.coords.heading,spd:g.coords.speed,t:g.timestamp})},
     e=>toast('ไม่สามารถอ่านตำแหน่ง GPS ได้ — ใช้โหมดจำลองเพื่อทดสอบ',5000),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
 }
 map.on('dragstart',e=>{if(e.originalEvent){follow=false;$('#fLoc').classList.remove('on')}});
@@ -409,9 +426,10 @@ async function startNav(sim){
   fetchCams(rt);limit=null;trip={dist:0,mov:0,max:0};
   try{wake=await navigator.wakeLock?.request('screen')}catch{}
   say('เริ่มนำทาง '+instr(rt.steps[1]||rt.steps[0]));
-  if(sim)runSim(rt);else if(me)navTick(me);
+  if(sim)runSim(rt);else{startBg();if(me)navTick(me)}
 }
 function endNav(){
+  stopBg();
   nav=null;clearInterval(simTimer);simOn=false;follow=false;$('#fLoc').classList.remove('on');
   $('#navPanel').classList.add('hidden');$('#banner').classList.add('hidden');$('#fHud').classList.add('hidden');closeHud();$('#limit').classList.add('hidden');limit=null;
   try{wake?.release()}catch{}
