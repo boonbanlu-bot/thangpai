@@ -84,6 +84,7 @@ body.zl .pin .pl{display:block}
 <div class="fabs">
   <button id="fLoc" title="ตำแหน่งฉัน">🎯</button>
   <button id="fPlaces" title="สถานที่ที่บันทึกไว้">📍</button>
+  <button id="fRuns" title="เส้นทางวิ่งจาก Dropbox">🏃</button>
   <button id="fCompass" title="เหนือขึ้นบน">🧭</button>
   <button id="fTheme" title="ชนิดแผนที่">🗺️</button>
   <button id="fVoice" class="on" title="เสียงนำทาง">🔊</button>
@@ -139,6 +140,24 @@ body.zl .pin .pl{display:block}
 <div id="layerMenu" class="card hidden" style="position:absolute;right:66px;top:50%;transform:translateY(-50%);z-index:9;padding:10px;min-width:230px"></div>
 <div id="cross" class="hidden"></div>
 <div id="adjBar" class="panel card hidden" style="z-index:9"><div style="font-weight:600">📐 เลื่อนแผนที่ให้กากบาทตรงจุดที่ต้องการ</div><div id="adjCoord" style="color:var(--mut);margin:4px 0 10px;font-variant-numeric:tabular-nums"></div><div class="row"><button id="adjOk" class="btn">✓ ยืนยันตำแหน่ง</button><button id="adjCancel" class="btn sec">ยกเลิก</button></div></div>
+<div id="runsPanel" class="panel card hidden" style="z-index:8;max-height:70vh;display:flex;flex-direction:column">
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><div style="font-weight:600;flex:1">🏃 เส้นทางวิ่งที่บันทึกไว้</div><button id="rnClose" class="btn sec" style="padding:6px 12px">✕</button></div>
+  <div id="rnStats" class="hidden" style="background:rgba(255,106,0,.12);border-radius:12px;padding:10px;margin-bottom:8px">
+    <div id="rnTitle" style="font-weight:600;margin-bottom:6px"></div>
+    <div class="stats" style="font-variant-numeric:tabular-nums">
+      <div><b id="rnDist">—</b><small>กม.</small></div><div><b id="rnTime">—</b><small>เวลาวิ่ง</small></div><div><b id="rnPace">—</b><small>นาที/กม.</small></div><div><b id="rnElev">—</b><small>ขึ้นสะสม ม.</small></div>
+    </div>
+    <div class="row" style="margin-top:8px"><button id="rnFit" class="btn sec" style="flex:1">ดูทั้งเส้น</button><button id="rnHide" class="btn sec" style="flex:1">ซ่อนเส้นทาง</button></div>
+  </div>
+  <div class="row"><button id="rnLoad" class="btn">☁️ โหลดรายการจาก Dropbox</button><button id="rnLocal" class="btn sec">📂 จากเครื่อง</button></div>
+  <input id="rnFile" type="file" accept=".gpx,.tcx,application/gpx+xml,application/xml,text/xml" class="hidden">
+  <div id="rnList" style="overflow:auto;margin-top:8px;flex:1"></div>
+  <details style="margin-top:8px"><summary>ตั้งค่า Dropbox</summary>
+    <input id="rnTok" placeholder="วาง access token" autocomplete="off" style="width:100%;padding:10px;margin-top:6px;border-radius:8px;border:1px solid #888;background:transparent;color:var(--fg)">
+    <input id="rnDir" placeholder="โฟลเดอร์ เช่น /Runs (เว้นว่าง = ทั้งหมด)" autocomplete="off" style="width:100%;padding:10px;margin-top:6px;border-radius:8px;border:1px solid #888;background:transparent;color:var(--fg)">
+    <small style="color:var(--mut);display:block;margin-top:4px">token ต้องติ๊กสิทธิ์ files.metadata.read และ files.content.read (และ files.content.write ถ้าจะอัปโหลดด้วย) ถ้าแอป Dropbox เป็นแบบ App folder จะเห็นเฉพาะไฟล์ใน Apps/ชื่อแอป — ถ้าไฟล์วิ่งอยู่ที่อื่น ให้สร้างแอปแบบ Full Dropbox · รองรับไฟล์ .gpx และ .tcx</small>
+  </details>
+</div>
 <div id="toast" class="hidden"></div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -209,6 +228,10 @@ function pointAt(rt,m){
   return{lng:a[0]+(b[0]-a[0])*t,lat:a[1]+(b[1]-a[1])*t,hdg:bearing(a,b)};
 }
 
+function sliceFrom(rt,m){
+  let lo=0,hi=rt.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;rt.cum[mid]<=m?lo=mid:hi=mid}
+  const a=pointAt(rt,m);return[[a.lng,a.lat],...rt.coords.slice(hi)];
+}
 /* ---------- map ---------- */
 const OFM='https://tiles.openfreemap.org/styles/';
 const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
@@ -257,14 +280,31 @@ function addDem(){
   }
   if(showTerr){try{map.setTerrain({source:'dem',exaggeration:1.3})}catch{}}
 }
-map.on('style.load',()=>{ensureLayers();add3d();addDem()});
+map.on('style.load',()=>{ensureLayers();add3d();addDem();ensureRunLayer()});
 map.on('click','route-alt',e=>{const i=e.features[0].properties.i;selectRoute(+i)});
 function drawRoutes(){
-  lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:r.geometry}))};
+  lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:(nav&&nav.rt===r&&nav.along>0)?{type:'LineString',coordinates:sliceFrom(r,nav.along)}:r.geometry}))};
   const s=map.getSource('routes');if(s)s.setData(lastFC);
 }
 let destMarker=null;
 function setDestMarker(){if(destMarker)destMarker.remove();destMarker=dest?new maplibregl.Marker({color:'#d93025'}).setLngLat([dest.lng,dest.lat]).addTo(map):null}
+
+/* ---------- background GPS (APK only) ---------- */
+// ใช้ปลั๊กอิน background-geolocation (foreground service + การแจ้งเตือน) ให้ GPS ทำงานต่อเมื่อปิดจอ/สลับแอประหว่างนำทาง
+let bgId=null;
+const bgPlugin=()=>{const C=window.Capacitor;return C&&C.isNativePlatform&&C.isNativePlatform()&&C.Plugins?C.Plugins.BackgroundGeolocation:null};
+async function startBg(){
+  const B=bgPlugin();if(!B||bgId)return;
+  try{
+    bgId=await B.addWatcher({backgroundTitle:'ทางไป กำลังนำทาง',backgroundMessage:'GPS ทำงานเบื้องหลัง — แตะเพื่อกลับเข้าแอป',requestPermissions:true,stale:false,distanceFilter:0},(loc,err)=>{
+      if(err){if(err.code==='NOT_AUTHORIZED'&&confirm('ทางไปต้องใช้ตำแหน่งเพื่อนำทางเบื้องหลัง เปิดหน้าตั้งค่าเพื่ออนุญาตไหม?'))B.openSettings();return}
+      if(!loc||simOn)return;
+      onPos({lng:loc.longitude,lat:loc.latitude,hdg:loc.bearing,spd:loc.speed,t:loc.time||Date.now()});
+    });
+  }catch{bgId=null}
+}
+async function stopBg(){const B=bgPlugin(),id=bgId;bgId=null;if(B&&id){try{await B.removeWatcher({id})}catch{}}}
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&nav&&(!wake||wake.released)){try{wake=await navigator.wakeLock?.request('screen')}catch{}}});
 
 /* ---------- my position ---------- */
 let me=null,follow=false,firstFix=true,simOn=false,lastFix=null;
@@ -281,7 +321,7 @@ function onPos(p){
   if(nav)navTick(p);else if(follow)map.easeTo({center:[p.lng,p.lat],duration:600});
 }
 if('geolocation' in navigator){
-  navigator.geolocation.watchPosition(g=>{if(simOn)return;onPos({lng:g.coords.longitude,lat:g.coords.latitude,hdg:g.coords.heading,spd:g.coords.speed,t:g.timestamp})},
+  navigator.geolocation.watchPosition(g=>{if(simOn||bgId)return;onPos({lng:g.coords.longitude,lat:g.coords.latitude,hdg:g.coords.heading,spd:g.coords.speed,t:g.timestamp})},
     e=>toast('ไม่สามารถอ่านตำแหน่ง GPS ได้ — ใช้โหมดจำลองเพื่อทดสอบ',5000),{enableHighAccuracy:true,maximumAge:1000,timeout:15000});
 }
 map.on('dragstart',e=>{if(e.originalEvent){follow=false;$('#fLoc').classList.remove('on')}});
@@ -386,9 +426,10 @@ async function startNav(sim){
   fetchCams(rt);limit=null;trip={dist:0,mov:0,max:0};
   try{wake=await navigator.wakeLock?.request('screen')}catch{}
   say('เริ่มนำทาง '+instr(rt.steps[1]||rt.steps[0]));
-  if(sim)runSim(rt);else if(me)navTick(me);
+  if(sim)runSim(rt);else{startBg();if(me)navTick(me)}
 }
 function endNav(){
+  stopBg();
   nav=null;clearInterval(simTimer);simOn=false;follow=false;$('#fLoc').classList.remove('on');
   $('#navPanel').classList.add('hidden');$('#banner').classList.add('hidden');$('#fHud').classList.add('hidden');closeHud();$('#limit').classList.add('hidden');limit=null;
   try{wake?.release()}catch{}
@@ -398,13 +439,27 @@ function navTick(p){
   const rt=nav.rt,s=snap(rt,[p.lng,p.lat],nav.hint);nav.hint=s.i;
   if(s.off>60&&!simOn){if(++nav.off>=3&&!nav.rerouting)reroute(p)}else nav.off=0;
   const along=s.along,left=Math.max(0,rt.distance-along);
+  // ติดเส้นทาง: เมื่ออยู่ใกล้เส้นทาง ให้ลูกศรวิ่งบนเส้นและหันตามทิศถนน
+  const onRoute=simOn||s.off<=35;
+  if(onRoute){
+    const a=pointAt(rt,along),b=pointAt(rt,Math.min(rt.distance,along+15));
+    const h=dist([a.lng,a.lat],[b.lng,b.lat])>1?bearing([a.lng,a.lat],[b.lng,b.lat]):a.hdg;
+    p={...p,lng:a.lng,lat:a.lat,hdg:h};
+    meMarker.setLngLat([p.lng,p.lat]).setRotation(h);
+  }
+  if(along>=(nav.along||0)-30&&Math.abs(along-(nav.drawn||0))>5){nav.along=along;nav.drawn=along;drawRoutes()}
   while(nav.cur+1<rt.steps.length-1&&rt.steps[nav.cur+1].start<=along+5)nav.cur++;
   const k=Math.min(nav.cur+1,rt.steps.length-1),st=rt.steps[k];
   const dM=Math.max(0,(k===rt.steps.length-1?rt.distance:st.start)-along);
   const text=instr(st);
   $('#bArrow').textContent=icon(st);$('#bDist').textContent=dM<25?'ตอนนี้':fmtD(dM);$('#bText').textContent=text;
   $('#hA').textContent=icon(st);$('#hD').textContent=dM<25?'ตอนนี้':fmtD(dM);
-  const sec=rt.duration*(left/rt.distance);
+  // ETA: เวลาตามเส้นทาง ปรับด้วยอัตราความเร็วจริงที่ขับได้ (เทียบกับเวลาที่เส้นทางคาดไว้)
+  const now=p.t||Date.now(),rate=rt.duration/rt.distance;
+  if(nav.a0==null){nav.a0=along;nav.t0=now}
+  const done=along-nav.a0,el=(now-nav.t0)/1000;
+  if(done>300&&el>30)nav.ratio=Math.min(2.5,Math.max(0.6,el/(done*rate)));
+  const sec=left*rate*(nav.ratio||1);
   $('#nEta').textContent=clock(sec);$('#nDur').textContent=fmtT(sec);$('#nDist').textContent=fmtD(left);
   const kmh=Math.round(p.spd*3.6);showSpeed(p);
   fetchLimit(p);const lb=$('#limit');
@@ -422,7 +477,7 @@ function navTick(p){
 }
 async function reroute(p){
   nav.rerouting=true;say('ออกนอกเส้นทาง กำลังคำนวณใหม่');toast('กำลังคำนวณเส้นทางใหม่…');
-  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};fetchCams(r[0])}catch{}
+  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};nav.along=0;nav.drawn=0;nav.a0=null;fetchCams(r[0])}catch{}
   nav.off=0;nav.rerouting=false;
 }
 /* simulation */
@@ -598,6 +653,101 @@ $('#plHere').onclick=()=>{
   pressed={lng:me.lng,lat:me.lat,name:'ตำแหน่งของฉัน '+new Date().toLocaleTimeString('th-TH',{hour:'2-digit',minute:'2-digit'}),sub:'',cat:'other',note:''};showSheet();reverseInto(pressed);
 };
 renderPins();
+
+/* ---------- running tracks from Dropbox ---------- */
+let runFC={type:'FeatureCollection',features:[]},runCur=null,runFiles=[];
+function ensureRunLayer(){
+  if(!map.getSource('run'))map.addSource('run',{type:'geojson',data:runFC});
+  if(!map.getLayer('run-casing'))map.addLayer({id:'run-casing',type:'line',source:'run',filter:['==',['geometry-type'],'LineString'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ffffff','line-width':8,'line-opacity':.85}});
+  if(!map.getLayer('run-line'))map.addLayer({id:'run-line',type:'line',source:'run',filter:['==',['geometry-type'],'LineString'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ff6a00','line-width':5}});
+  if(!map.getLayer('run-ends'))map.addLayer({id:'run-ends',type:'circle',source:'run',filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':7,'circle-color':['match',['get','k'],'s','#1e8e3e','#d93025'],'circle-stroke-color':'#fff','circle-stroke-width':2}});
+}
+if(map.isStyleLoaded())ensureRunLayer();
+const tagAll=(el,n)=>Array.from(el.getElementsByTagNameNS('*',n));
+const childText=(el,n)=>{const c=tagAll(el,n)[0];return c?c.textContent.trim():''};
+function parseTrack(xml){
+  const doc=new DOMParser().parseFromString(xml,'application/xml');
+  if(doc.getElementsByTagName('parsererror').length)throw new Error('อ่านไฟล์ไม่ได้');
+  let pts=[];
+  for(const n of ['trkpt','rtept']){
+    pts=tagAll(doc,n).map(e=>({lat:+e.getAttribute('lat'),lng:+e.getAttribute('lon'),ele:parseFloat(childText(e,'ele')),t:Date.parse(childText(e,'time'))}));
+    if(pts.length)break;
+  }
+  if(!pts.length)pts=tagAll(doc,'Trackpoint').map(e=>({lat:parseFloat(childText(e,'LatitudeDegrees')),lng:parseFloat(childText(e,'LongitudeDegrees')),ele:parseFloat(childText(e,'AltitudeMeters')),t:Date.parse(childText(e,'Time'))}));
+  pts=pts.filter(p=>isFinite(p.lat)&&isFinite(p.lng)&&!(p.lat===0&&p.lng===0));
+  if(pts.length<2)throw new Error('ไม่พบจุดเส้นทางในไฟล์');
+  const name=childText(doc,'name')||'';
+  let d=0,mov=0,up=0,lastEle=NaN;
+  for(let i=1;i<pts.length;i++){
+    const a=pts[i-1],b=pts[i],seg=dist([a.lng,a.lat],[b.lng,b.lat]);d+=seg;
+    const dt=(b.t-a.t)/1000;if(dt>0&&dt<=30&&seg/dt>0.5)mov+=dt;
+  }
+  for(const p of pts)if(isFinite(p.ele)){if(!isFinite(lastEle)){lastEle=p.ele;continue}const de=p.ele-lastEle;if(Math.abs(de)>=3){if(de>0)up+=de;lastEle=p.ele}}
+  const t0=pts.find(p=>isFinite(p.t)),t1=[...pts].reverse().find(p=>isFinite(p.t));
+  const total=t0&&t1?(t1.t-t0.t)/1000:0;
+  return{name,coords:pts.map(p=>[p.lng,p.lat]),dist:d,total,moving:mov||total,up,start:t0?t0.t:null};
+}
+const hms=s=>{s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+function showRun(r,label){
+  runCur=r;
+  runFC={type:'FeatureCollection',features:[{type:'Feature',properties:{},geometry:{type:'LineString',coordinates:r.coords}},{type:'Feature',properties:{k:'s'},geometry:{type:'Point',coordinates:r.coords[0]}},{type:'Feature',properties:{k:'e'},geometry:{type:'Point',coordinates:r.coords[r.coords.length-1]}}]};
+  ensureRunLayer();map.getSource('run').setData(runFC);
+  const when=r.start?new Date(r.start).toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'}):'';
+  $('#rnTitle').textContent=[r.name||label,when].filter(Boolean).join(' · ');
+  $('#rnDist').textContent=(r.dist/1000).toFixed(2);
+  $('#rnTime').textContent=r.moving?hms(r.moving):'—';
+  $('#rnPace').textContent=r.moving&&r.dist>50?hms(r.moving/(r.dist/1000)):'—';
+  $('#rnElev').textContent=r.up?Math.round(r.up):'—';
+  $('#rnStats').classList.remove('hidden');fitRun();
+}
+function fitRun(){if(!runCur)return;const bb=new maplibregl.LngLatBounds();runCur.coords.forEach(c=>bb.extend(c));follow=false;$('#fLoc').classList.remove('on');map.fitBounds(bb,{padding:{top:80,bottom:Math.round(innerHeight*.45),left:40,right:70},pitch:0,bearing:0,maxZoom:17})}
+function hideRun(){runCur=null;runFC={type:'FeatureCollection',features:[]};const s=map.getSource('run');if(s)s.setData(runFC);$('#rnStats').classList.add('hidden')}
+function dbxTok(){const t=$('#rnTok').value.trim()||LS.get('dbx','');if(t)LS.set('dbx',t);return t}
+async function dbxApi(path,body){
+  const r=await fetch('https://api.dropboxapi.com/2/'+path,{method:'POST',headers:{Authorization:'Bearer '+dbxTok(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401)throw new Error('token หมดอายุหรือไม่ถูกต้อง');
+  if(!r.ok){const t=await r.text();throw new Error(/scope/.test(t)?'token ไม่มีสิทธิ์ files.metadata.read / files.content.read':/not_found/.test(t)?'ไม่พบโฟลเดอร์นี้':'Dropbox ตอบกลับ '+r.status)}
+  return r.json();
+}
+async function loadRunList(){
+  if(!dbxTok()){toast('ใส่ Dropbox token ก่อน (ตั้งค่า Dropbox ด้านล่าง)',4500);$('#runsPanel details').open=true;return}
+  let dir=$('#rnDir').value.trim();LS.set('runDir',dir);if(dir&&!dir.startsWith('/'))dir='/'+dir;if(dir==='/')dir='';
+  const list=$('#rnList');list.innerHTML='<div style="color:var(--mut);padding:8px">กำลังโหลด…</div>';
+  try{
+    let j=await dbxApi('files/list_folder',{path:dir,recursive:true,limit:2000}),all=[...j.entries],pages=1;
+    while(j.has_more&&pages<15){j=await dbxApi('files/list_folder/continue',{cursor:j.cursor});all.push(...j.entries);pages++}
+    runFiles=all.filter(e=>e['.tag']==='file'&&/\.(gpx|tcx)$/i.test(e.name)).sort((a,b)=>(b.client_modified||'').localeCompare(a.client_modified||''));
+    renderRunList();
+    if(!runFiles.length)list.innerHTML='<div style="color:var(--mut);padding:8px">ไม่พบไฟล์ .gpx / .tcx ในโฟลเดอร์นี้</div>';
+  }catch(e){list.innerHTML='';toast('โหลดรายการไม่สำเร็จ: '+e.message,5000)}
+}
+function renderRunList(){
+  const list=$('#rnList');list.innerHTML='';
+  for(const f of runFiles.slice(0,300)){
+    const d=document.createElement('div');d.style.cssText='padding:10px 6px;border-bottom:1px solid rgba(128,128,128,.2);cursor:pointer';
+    const dt=new Date(f.client_modified||f.server_modified);
+    d.innerHTML='<b style="display:block;font-weight:600;word-break:break-all"></b><small style="color:var(--mut)"></small>';
+    d.querySelector('b').textContent=f.name;
+    d.querySelector('small').textContent=dt.toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'})+' · '+(f.size/1024).toFixed(0)+' KB · '+(f.path_display.replace(/\/[^/]*$/,'')||'/');
+    d.onclick=()=>openDbxRun(f,d);list.appendChild(d);
+  }
+}
+async function openDbxRun(f,el){
+  if(el)el.style.opacity=.5;
+  try{
+    const r=await fetch('https://content.dropboxapi.com/2/files/download',{method:'POST',headers:{Authorization:'Bearer '+dbxTok(),'Dropbox-API-Arg':asciiJson({path:f.id||f.path_lower})}});
+    if(!r.ok)throw new Error(r.status===401?'token หมดอายุหรือไม่ถูกต้อง':'ดาวน์โหลดไม่ได้ ('+r.status+')');
+    showRun(parseTrack(await r.text()),f.name.replace(/\.(gpx|tcx)$/i,''));
+  }catch(e){toast('เปิดไฟล์ไม่สำเร็จ: '+e.message,5000)}
+  if(el)el.style.opacity='';
+}
+$('#fRuns').onclick=()=>{hideSheet();$('#placesPanel').classList.add('hidden');$('#rnTok').value=LS.get('dbx','');$('#rnDir').value=LS.get('runDir','');$('#runsPanel').classList.toggle('hidden');if(!$('#runsPanel').classList.contains('hidden')&&!runFiles.length&&LS.get('dbx',''))loadRunList()};
+$('#rnClose').onclick=()=>$('#runsPanel').classList.add('hidden');
+$('#rnLoad').onclick=loadRunList;
+$('#rnFit').onclick=fitRun;
+$('#rnHide').onclick=hideRun;
+$('#rnLocal').onclick=()=>$('#rnFile').click();
+$('#rnFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{showRun(parseTrack(await f.text()),f.name.replace(/\.(gpx|tcx)$/i,''))}catch(err){toast('เปิดไฟล์ไม่สำเร็จ: '+err.message,5000)}e.target.value=''};
 
 /* ---------- export (GPX / Dropbox) ---------- */
 const esc=s=>String(s).replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));

@@ -1,5 +1,8 @@
 {
   "appId": "th.thangpai.app",
   "appName": "ทางไป",
-  "webDir": "www"
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true
+  }
 }
