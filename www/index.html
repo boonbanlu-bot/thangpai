@@ -417,7 +417,12 @@ function navTick(p){
   const text=instr(st);
   $('#bArrow').textContent=icon(st);$('#bDist').textContent=dM<25?'ตอนนี้':fmtD(dM);$('#bText').textContent=text;
   $('#hA').textContent=icon(st);$('#hD').textContent=dM<25?'ตอนนี้':fmtD(dM);
-  const sec=rt.duration*(left/rt.distance);
+  // ETA: เวลาตามเส้นทาง ปรับด้วยอัตราความเร็วจริงที่ขับได้ (เทียบกับเวลาที่เส้นทางคาดไว้)
+  const now=p.t||Date.now(),rate=rt.duration/rt.distance;
+  if(nav.a0==null){nav.a0=along;nav.t0=now}
+  const done=along-nav.a0,el=(now-nav.t0)/1000;
+  if(done>300&&el>30)nav.ratio=Math.min(2.5,Math.max(0.6,el/(done*rate)));
+  const sec=left*rate*(nav.ratio||1);
   $('#nEta').textContent=clock(sec);$('#nDur').textContent=fmtT(sec);$('#nDist').textContent=fmtD(left);
   const kmh=Math.round(p.spd*3.6);showSpeed(p);
   fetchLimit(p);const lb=$('#limit');
@@ -435,7 +440,7 @@ function navTick(p){
 }
 async function reroute(p){
   nav.rerouting=true;say('ออกนอกเส้นทาง กำลังคำนวณใหม่');toast('กำลังคำนวณเส้นทางใหม่…');
-  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};nav.along=0;nav.drawn=0;fetchCams(r[0])}catch{}
+  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};nav.along=0;nav.drawn=0;nav.a0=null;fetchCams(r[0])}catch{}
   nav.off=0;nav.rerouting=false;
 }
 /* simulation */
