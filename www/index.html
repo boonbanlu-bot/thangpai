@@ -209,6 +209,10 @@ function pointAt(rt,m){
   return{lng:a[0]+(b[0]-a[0])*t,lat:a[1]+(b[1]-a[1])*t,hdg:bearing(a,b)};
 }
 
+function sliceFrom(rt,m){
+  let lo=0,hi=rt.cum.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;rt.cum[mid]<=m?lo=mid:hi=mid}
+  const a=pointAt(rt,m);return[[a.lng,a.lat],...rt.coords.slice(hi)];
+}
 /* ---------- map ---------- */
 const OFM='https://tiles.openfreemap.org/styles/';
 const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
@@ -260,7 +264,7 @@ function addDem(){
 map.on('style.load',()=>{ensureLayers();add3d();addDem()});
 map.on('click','route-alt',e=>{const i=e.features[0].properties.i;selectRoute(+i)});
 function drawRoutes(){
-  lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:r.geometry}))};
+  lastFC={type:'FeatureCollection',features:routes.map((r,i)=>({type:'Feature',properties:{i,sel:i===selIdx?1:0},geometry:(nav&&nav.rt===r&&nav.along>0)?{type:'LineString',coordinates:sliceFrom(r,nav.along)}:r.geometry}))};
   const s=map.getSource('routes');if(s)s.setData(lastFC);
 }
 let destMarker=null;
@@ -398,6 +402,15 @@ function navTick(p){
   const rt=nav.rt,s=snap(rt,[p.lng,p.lat],nav.hint);nav.hint=s.i;
   if(s.off>60&&!simOn){if(++nav.off>=3&&!nav.rerouting)reroute(p)}else nav.off=0;
   const along=s.along,left=Math.max(0,rt.distance-along);
+  // ติดเส้นทาง: เมื่ออยู่ใกล้เส้นทาง ให้ลูกศรวิ่งบนเส้นและหันตามทิศถนน
+  const onRoute=simOn||s.off<=35;
+  if(onRoute){
+    const a=pointAt(rt,along),b=pointAt(rt,Math.min(rt.distance,along+15));
+    const h=dist([a.lng,a.lat],[b.lng,b.lat])>1?bearing([a.lng,a.lat],[b.lng,b.lat]):a.hdg;
+    p={...p,lng:a.lng,lat:a.lat,hdg:h};
+    meMarker.setLngLat([p.lng,p.lat]).setRotation(h);
+  }
+  if(along>=(nav.along||0)-30&&Math.abs(along-(nav.drawn||0))>5){nav.along=along;nav.drawn=along;drawRoutes()}
   while(nav.cur+1<rt.steps.length-1&&rt.steps[nav.cur+1].start<=along+5)nav.cur++;
   const k=Math.min(nav.cur+1,rt.steps.length-1),st=rt.steps[k];
   const dM=Math.max(0,(k===rt.steps.length-1?rt.distance:st.start)-along);
@@ -422,7 +435,7 @@ function navTick(p){
 }
 async function reroute(p){
   nav.rerouting=true;say('ออกนอกเส้นทาง กำลังคำนวณใหม่');toast('กำลังคำนวณเส้นทางใหม่…');
-  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};fetchCams(r[0])}catch{}
+  try{const r=await fetchRoutes({lng:p.lng,lat:p.lat},dest);routes=[r[0]];selIdx=0;drawRoutes();nav.rt=r[0];nav.hint=0;nav.cur=0;nav.spoken={};nav.along=0;nav.drawn=0;fetchCams(r[0])}catch{}
   nav.off=0;nav.rerouting=false;
 }
 /* simulation */
